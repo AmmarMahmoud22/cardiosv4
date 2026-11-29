@@ -273,6 +273,8 @@ export default function PatientAttachmentsPanel({
               <label className="block font-bold text-slate-700 mb-1">تاريخ الفحص</label>
               <input
                 type="date"
+                dir="ltr"
+                lang="en"
                 value={studyDate}
                 onChange={(e) => setStudyDate(e.target.value)}
                 className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 font-mono"
