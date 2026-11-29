@@ -268,8 +268,8 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
         setIsAuthenticated(false);
         setAuthError(
           isRTL
-            ? `غير مصرح! الحساب الوحيد المصرح له كمشرف عام (Super Admin) هو (${BOOTSTRAP_ADMIN_EMAIL}).`
-            : `Unauthorized! Only the primary verified SuperAdmin (${BOOTSTRAP_ADMIN_EMAIL}) is permitted.`
+            ? 'غير مصرح! هذا الحساب غير مصرح له بالدخول كمشرف عام (Super Admin).'
+            : 'Unauthorized! This account is not permitted to sign in as SuperAdmin.'
         );
       } catch (err) {
         console.warn('Admin auth verification error:', err);
@@ -953,7 +953,7 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
                     type="email"
                     value={adminEmail}
                     onChange={(e) => setAdminEmail(e.target.value)}
-                    placeholder={BOOTSTRAP_ADMIN_EMAIL}
+                    placeholder="admin@example.com"
                     dir="ltr"
                     className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:border-teal-600"
                   />
