@@ -1,5 +1,77 @@
 @import "tailwindcss";
 
+@theme {
+  /* Cardios brand palette - from the client deck (Emerald / White / Light Mint / Navy / Light Gray) */
+  /* Brand green: deck emerald (teal-* utilities render the deck greens) */
+  --color-teal-50: #ECFDF5;
+  --color-teal-100: #D1FAE5;
+  --color-teal-200: #A7F3D0;
+  --color-teal-300: #6EE7B7;
+  --color-teal-400: #34D399;
+  --color-teal-500: #059669;
+  --color-teal-600: #047857;
+  --color-teal-700: #064E3B;
+  --color-teal-800: #053F30;
+  --color-teal-900: #043025;
+  --color-teal-950: #022C22;
+  /* Neutrals: navy text + light gray surfaces (slate-* and gray-*) */
+  --color-slate-50: #F4F6F5;
+  --color-slate-100: #E9EFEB;
+  --color-slate-200: #DCE5E1;
+  --color-slate-300: #C2CFC9;
+  --color-slate-400: #93A5A0;
+  --color-slate-500: #51606C;
+  --color-slate-600: #45545F;
+  --color-slate-700: #36454F;
+  --color-slate-800: #22323C;
+  --color-slate-900: #0F2233;
+  --color-slate-950: #0A1826;
+  --color-gray-50: #F4F6F5;
+  --color-gray-100: #E9EFEB;
+  --color-gray-200: #DCE5E1;
+  --color-gray-300: #C2CFC9;
+  --color-gray-400: #93A5A0;
+  --color-gray-500: #51606C;
+  --color-gray-600: #45545F;
+  --color-gray-700: #36454F;
+  --color-gray-800: #22323C;
+  --color-gray-900: #0F2233;
+  /* Secondary accent: deck navy (blue-*, indigo-*, sky-*) */
+  --color-blue-50: #EDF2F6;
+  --color-blue-100: #D9E4EC;
+  --color-blue-200: #B7CAD9;
+  --color-blue-300: #8FA9BF;
+  --color-blue-400: #5F819C;
+  --color-blue-500: #3E617D;
+  --color-blue-600: #2C4E68;
+  --color-blue-700: #1F3C52;
+  --color-blue-800: #162D3F;
+  --color-blue-900: #0F2233;
+  --color-blue-950: #0A1826;
+  --color-indigo-50: #EDF2F6;
+  --color-indigo-100: #D9E4EC;
+  --color-indigo-200: #B7CAD9;
+  --color-indigo-300: #8FA9BF;
+  --color-indigo-400: #5F819C;
+  --color-indigo-500: #3E617D;
+  --color-indigo-600: #1F3C52;
+  --color-indigo-700: #162D3F;
+  --color-indigo-800: #0F2233;
+  --color-indigo-900: #0A1826;
+  --color-indigo-950: #060E18;
+  --color-sky-50: #EDF2F6;
+  --color-sky-100: #D9E4EC;
+  --color-sky-200: #B7CAD9;
+  --color-sky-300: #8FA9BF;
+  --color-sky-400: #5F819C;
+  --color-sky-500: #3E617D;
+  --color-sky-600: #2C4E68;
+  --color-sky-700: #1F3C52;
+  --color-sky-800: #162D3F;
+  --color-sky-900: #0F2233;
+  --color-sky-950: #0A1826;
+}
+
 @media print {
   @page {
     size: A4;
