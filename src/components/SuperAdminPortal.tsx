@@ -2040,6 +2040,8 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
                   <label className="block text-slate-700 font-bold mb-1">تاريخ انتهاء الاشتراك:</label>
                   <input
                     type="date"
+                dir="ltr"
+                lang="en"
                     value={doctorNewExpiry}
                     onChange={(e) => setDoctorNewExpiry(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-teal-500 shadow-xs"
