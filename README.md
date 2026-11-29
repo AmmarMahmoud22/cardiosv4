@@ -35,3 +35,4 @@ Cardios is an all-in-one specialized medical platform designed specifically for 
 *   **AI Engine**: Google GenAI SDK (`@google/genai`) with `gemini-3.1-flash-lite`.
 *   **Database**: Firebase Firestore (Enterprise Cloud NoSQL) with real-time listeners.
 *   **Backend**: Node.js & Express server-side proxy (`server.ts`) for secure API integration.
+
