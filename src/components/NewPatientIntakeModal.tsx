@@ -494,6 +494,8 @@ export default function NewPatientModal({
                   <label className="block text-xs font-bold text-slate-700 mb-1">تاريخ الميلاد</label>
                   <input
                     type="date"
+                    dir="ltr"
+                    lang="en"
                     value={dob}
                     onChange={(e) => setDob(e.target.value)}
                     className="w-full text-sm p-3 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-500"
