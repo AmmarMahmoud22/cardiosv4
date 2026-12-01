@@ -11,6 +11,7 @@ import {
   onAuthStateChanged,
   signInWithPopup,
   signInWithEmailAndPassword,
+  sendPasswordResetEmail,
   signOut,
   User as FirebaseUser
 } from 'firebase/auth';
@@ -109,6 +110,7 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
   const [adminPassword, setAdminPassword] = useState<string>('');
   const [authLoading, setAuthLoading] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string>('');
+  const [authResetMessage, setAuthResetMessage] = useState<string>('');
 
   // Navigation Tabs: overview, revenue, activity, users, finance, doctors, plans, ai, labs
   const [activeTab, setActiveTab] = useState<'overview' | 'revenue' | 'activity' | 'users' | 'finance' | 'doctors' | 'plans' | 'ai' | 'labs'>('overview');
@@ -309,6 +311,7 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
   const handleEmailAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
+    setAuthResetMessage('');
     if (!adminEmail.trim() || !adminPassword) {
       setAuthError(isRTL ? 'يرجى إدخال البريد الإلكتروني وكلمة المرور.' : 'Email and password are required.');
       return;
@@ -336,11 +339,59 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
     }
   };
 
+  const handleAdminPasswordReset = async () => {
+    setAuthError('');
+    setAuthResetMessage('');
+    const targetEmail = (adminEmail.trim() || BOOTSTRAP_ADMIN_EMAIL).toLowerCase();
+    if (targetEmail !== BOOTSTRAP_ADMIN_EMAIL.toLowerCase()) {
+      setAuthError(
+        isRTL
+          ? `إعادة تعيين كلمة المرور متاحة فقط لبريد المشرف العام الأساسي (${BOOTSTRAP_ADMIN_EMAIL}).`
+          : `Password reset is only available for the primary SuperAdmin email (${BOOTSTRAP_ADMIN_EMAIL}).`
+      );
+      return;
+    }
+    setAuthLoading(true);
+    try {
+      await sendPasswordResetEmail(auth, BOOTSTRAP_ADMIN_EMAIL);
+      setAdminEmail(BOOTSTRAP_ADMIN_EMAIL);
+      setAuthResetMessage(
+        isRTL
+          ? `تم إرسال رابط إعادة تعيين كلمة المرور إلى (${BOOTSTRAP_ADMIN_EMAIL}). يرجى فحص البريد الوارد أو الرسائل غير المرغوب فيها (Spam) ثم تعيين كلمة مرور جديدة.`
+          : `Password reset email sent to (${BOOTSTRAP_ADMIN_EMAIL}). Please check your inbox and spam folder.`
+      );
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (code === 'auth/user-not-found') {
+        setAuthError(
+          isRTL
+            ? `لم يتم العثور على مستخدم مسجل ببريد (${BOOTSTRAP_ADMIN_EMAIL}) في Firebase Authentication. يمكنك الدخول بحساب Google أو إضافته من Firebase Console -> Authentication -> Users.`
+            : `No user record found for (${BOOTSTRAP_ADMIN_EMAIL}) in Firebase Authentication.`
+        );
+      } else if (code === 'auth/too-many-requests') {
+        setAuthError(
+          isRTL
+            ? 'تم إرسال عدة طلبات متتالية؛ يرجى الانتظار دقائق قليلة قبل المحاولة مجدداً.'
+            : 'Too many requests; please wait a few minutes and try again.'
+        );
+      } else {
+        setAuthError(
+          isRTL
+            ? 'تعذر إرسال رسالة إعادة تعيين كلمة المرور. يرجى المحاولة عبر Firebase Console.'
+            : 'Failed to send password reset email.'
+        );
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
   const handleAdminLogout = async () => {
     await signOut(auth).catch(() => {});
     setIsAuthenticated(false);
     setAdminUser(null);
     setAdminPassword('');
+    setAuthResetMessage('');
   };
 
   // Live Firestore Sync & Fallback
@@ -905,6 +956,12 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
                 </div>
               )}
 
+              {authResetMessage && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-semibold leading-relaxed">
+                  {authResetMessage}
+                </div>
+              )}
+
               {adminUser && (
                 <div className="p-3 bg-slate-100 border border-slate-200 rounded-xl flex items-center justify-between gap-2 text-xs">
                   <div className="truncate">
@@ -960,9 +1017,19 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {isRTL ? 'كلمة المرور:' : 'Password:'}
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-bold text-slate-700">
+                      {isRTL ? 'كلمة المرور:' : 'Password:'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleAdminPasswordReset}
+                      disabled={authLoading}
+                      className="text-[11px] font-bold text-teal-700 hover:text-teal-800 hover:underline disabled:opacity-50 cursor-pointer"
+                    >
+                      {isRTL ? 'نسيت كلمة المرور؟' : 'Forgot password?'}
+                    </button>
+                  </div>
                   <div className="relative">
                     <input
                       type="password"

@@ -21,21 +21,52 @@ interface Medication {
 }
 
 const CARDIOLOGY_DRUGS = [
-  {name: 'Atorvastatin (Lipitor)', dosage: '20 mg', instructions: 'Take 1 tablet daily at bedtime', duration: '3 months'},
-  {name: 'Atorvastatin (Lipitor)', dosage: '40 mg', instructions: 'Take 1 tablet daily at bedtime', duration: '3 months'},
-  {name: 'Rosuvastatin (Crestor)', dosage: '10 mg', instructions: 'Take 1 tablet daily at bedtime', duration: '3 months'},
-  {name: 'Bisoprolol (Concor)', dosage: '2.5 mg', instructions: 'Take 1 tablet once daily in the morning', duration: '3 months'},
-  {name: 'Bisoprolol (Concor)', dosage: '5 mg', instructions: 'Take 1 tablet once daily in the morning', duration: '3 months'},
+  {name: 'Atorvastatin (Lipitor / Ator)', dosage: '20 mg', instructions: 'Take 1 tablet daily at bedtime', duration: '3 months'},
+  {name: 'Atorvastatin (Lipitor / Ator)', dosage: '40 mg', instructions: 'Take 1 tablet daily at bedtime', duration: '3 months'},
+  {name: 'Rosuvastatin (Crestor / Rosuvastat)', dosage: '10 mg', instructions: 'Take 1 tablet daily at bedtime', duration: '3 months'},
+  {name: 'Bisoprolol (Concor / Bisocor)', dosage: '2.5 mg', instructions: 'Take 1 tablet once daily in the morning', duration: '3 months'},
+  {name: 'Bisoprolol (Concor / Bisocor)', dosage: '5 mg', instructions: 'Take 1 tablet once daily in the morning', duration: '3 months'},
   {name: 'Ramipril (Tritace)', dosage: '5 mg', instructions: 'Take 1 capsule once daily', duration: '3 months'},
   {name: 'Ramipril (Tritace)', dosage: '10 mg', instructions: 'Take 1 capsule once daily', duration: '3 months'},
   {name: 'Valsartan (Diovan)', dosage: '80 mg', instructions: 'Take 1 tablet once daily', duration: '3 months'},
   {name: 'Sacubitril/Valsartan (Entresto)', dosage: '49/51 mg', instructions: 'Take 1 tablet twice daily', duration: '3 months'},
   {name: 'Empagliflozin (Jardiance)', dosage: '10 mg', instructions: 'Take 1 tablet once daily in the morning', duration: '3 months'},
   {name: 'Dapagliflozin (Forxiga)', dosage: '10 mg', instructions: 'Take 1 tablet once daily in the morning', duration: '3 months'},
-  {name: 'Aspirin Protect', dosage: '81 mg', instructions: 'Take 1 tablet once daily after lunch', duration: 'Ongoing'},
-  {name: 'Clopidogrel (Plavix)', dosage: '75 mg', instructions: 'Take 1 tablet once daily', duration: '12 months'},
-  {name: 'Rivaroxaban (Xarelto)', dosage: '20 mg', instructions: 'Take 1 tablet daily with dinner', duration: 'Ongoing'}
+  {name: 'Aspirin Protect', dosage: '100 mg', instructions: 'Take 1 tablet once daily after lunch', duration: 'Ongoing'},
+  {name: 'Clopidogrel (Plavix / Clovas)', dosage: '75 mg', instructions: 'Take 1 tablet once daily', duration: '12 months'},
+  {name: 'Rivaroxaban (Xarelto)', dosage: '20 mg', instructions: 'Take 1 tablet daily with dinner', duration: 'Ongoing'},
+  {name: 'Spironolactone (Aldactone)', dosage: '25 mg', instructions: 'Take 1 tablet daily in the morning', duration: '3 months'},
+  {name: 'Amiodarone (Cordarone)', dosage: '200 mg', instructions: 'Take 1 tablet daily after meals', duration: '1 month'}
 ];
+
+const checkDrugInteractions = (meds: Medication[]) => {
+  const names = meds.map(m => m.name.toLowerCase());
+  const warnings: string[] = [];
+
+  const hasAspirin = names.some(n => n.includes('aspirin'));
+  const hasClopidogrel = names.some(n => n.includes('clopidogrel') || n.includes('plavix') || n.includes('clovas'));
+  const hasAnticoagulant = names.some(n => n.includes('rivaroxaban') || n.includes('xarelto') || n.includes('warfarin') || n.includes('apixaban'));
+  const hasAceArb = names.some(n => n.includes('ramipril') || n.includes('tritace') || n.includes('valsartan') || n.includes('entresto') || n.includes('perindopril') || n.includes('candesartan'));
+  const hasKSparing = names.some(n => n.includes('spironolactone') || n.includes('aldactone'));
+  const hasBetaBlocker = names.some(n => n.includes('bisoprolol') || n.includes('concor') || n.includes('bisocor') || n.includes('carvedilol') || n.includes('metoprolol'));
+  const hasNonDHPCCB = names.some(n => n.includes('verapamil') || n.includes('diltiazem'));
+
+  if ((hasAspirin && hasClopidogrel) && hasAnticoagulant) {
+    warnings.push('⚠️ تنبيه دوائي حرج (Triple Therapy): الجمع بين مسيل الدم (مثل Xarelto) ومضادات الصفائح المزدوجة (Aspirin + Plavix) يضاعف خطر النزيف الحاد ويستوجب المتابعة الحثيثة.');
+  } else if (hasAspirin && hasClopidogrel) {
+    warnings.push('ℹ️ تنبيه إكلينيكي (DAPT): تم وصف مضادات الصفائح المزدوجة (مثبت للدعامات)، يرجى متابعة حالة التخثر وأعراض النزيف.');
+  }
+
+  if (hasAceArb && hasKSparing) {
+    warnings.push('⚠️ تنبيه تعارض كلوي وكيماوي: الجمع بين مثبطات ACE/ARBs ومدر البول الحافظ للبوتاسيوم (Aldactone) يعرض المريض لارتفاع خطير في بوتاسيوم الدم (Hyperkalemia) ويستوجب فحص وظائف الكلى والبوتاسيوم دورياً.');
+  }
+
+  if (hasBetaBlocker && hasNonDHPCCB) {
+    warnings.push('⚠️ تنبيه بطء القلب الخطير: الجمع بين حاصرات بيتا (Concor) ومضادات قنوات الكالسيوم غير ثنائية الهيدروبيريدين (Verapamil / Diltiazem) قد يسبب هبوطاً حاداً في النبض أو إحصاراً قلبياً (Heart Block).');
+  }
+
+  return warnings;
+};
 
 export default function PrescriptionModal({
   onClose,
@@ -303,6 +334,26 @@ ${doctorNotes}
               ))}
             </div>
           </div>
+
+          {/* Automated Drug Interaction Warnings */}
+          {(() => {
+            const interactions = checkDrugInteractions(medications);
+            if (interactions.length === 0) return null;
+            return (
+              <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-4 space-y-2 no-print shadow-xs animate-in fade-in" dir="rtl">
+                <div className="flex items-center gap-2 text-amber-900 font-black text-xs">
+                  <span>🚨 تنبيه فحص التفاعلات الدوائية (Cardiology Drug Interaction Alert)</span>
+                </div>
+                <div className="space-y-1">
+                  {interactions.map((warn, idx) => (
+                    <p key={idx} className="text-xs text-amber-900 font-bold leading-relaxed">
+                      {warn}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Printable Official Prescription Document */}
           <div id="prescription-content" className="printable bg-white p-8 rounded-xl border border-gray-200 shadow-sm text-gray-900">

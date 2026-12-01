@@ -15,6 +15,7 @@ import {
   createUserWithEmailAndPassword,
   updateProfile,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithPopup,
   signOut
 } from 'firebase/auth';
@@ -462,6 +463,32 @@ export default function AuthModal({
         setError('كلمة المرور ضعيفة، يجب أن تتكون من 6 أحرف على الأقل.');
       } else {
         setError(err?.message || 'حدث خطأ أثناء المصادقة.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    setError(null);
+    setSuccessMessage(null);
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      setError('يرجى كتابة البريد الإلكتروني أولاً ثم الضغط على نسيت كلمة المرور.');
+      return;
+    }
+    setLoading(true);
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+      setSuccessMessage(`تم إرسال رابط إعادة تعيين كلمة المرور إلى ${cleanEmail}. يرجى فحص البريد الوارد أو Spam.`);
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (code === 'auth/user-not-found') {
+        setError('لا يوجد حساب مسجل بهذا البريد الإلكتروني.');
+      } else if (code === 'auth/too-many-requests') {
+        setError('تم إرسال عدة طلبات متتالية؛ يرجى الانتظار دقائق قليلة.');
+      } else {
+        setError('تعذر إرسال رابط إعادة تعيين كلمة المرور حالياً.');
       }
     } finally {
       setLoading(false);
@@ -1030,9 +1057,21 @@ export default function AuthModal({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      كلمة المرور *
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        كلمة المرور *
+                      </label>
+                      {mode === 'login' && (
+                        <button
+                          type="button"
+                          onClick={handleForgotPassword}
+                          disabled={loading}
+                          className="text-[11px] font-semibold text-teal-700 hover:text-teal-800 hover:underline disabled:opacity-50 cursor-pointer"
+                        >
+                          نسيت كلمة المرور؟
+                        </button>
+                      )}
+                    </div>
                     <div className="relative">
                       <input
                         type={showPassword ? 'text' : 'password'}

@@ -349,6 +349,53 @@ export default function PatientProfile({
 
       {showLabModal && <LabResultsModal patientId={patientId} onClose={() => setShowLabModal(false)} />}
 
+      {/* Post-PCI Follow-up Protocol & EF% Tracking Card */}
+      <div className="bg-gradient-to-br from-indigo-900 via-blue-900 to-slate-900 rounded-3xl p-6 text-white shadow-lg space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-white/10 flex items-center justify-center text-teal-400">
+              <HeartPulse size={22} />
+            </div>
+            <div>
+              <h3 className="text-sm font-black text-white">بروتوكول متابعة ما بعد القسطرة والدعامات (Post-PCI Protocol)</h3>
+              <p className="text-xs text-indigo-200 mt-0.5">خطة المتابعة الدورية للالتزام بمضادات الصفائح وتحاليل الدهون والسيولة</p>
+            </div>
+          </div>
+          <span className="px-3 py-1 bg-teal-500/20 border border-teal-400/30 text-teal-300 rounded-full text-xs font-bold font-mono">
+            DAPT Active • Stent Care
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          <div className="bg-white/10 backdrop-blur-md p-4 rounded-2xl border border-white/10 space-y-2">
+            <div className="font-bold text-teal-300 flex items-center gap-1.5">
+              <span>💊 الالتزام بالعلاج المزدوج (DAPT)</span>
+            </div>
+            <p className="text-indigo-100 leading-relaxed">
+              استمرار تناول Aspirin (100mg) مدى الحياة + Clopidogrel / Ticagrelor لمدة لا تقل عن 12 شهراً بعد الدعامات الدوائية (DES). ممنوع إيقاف الدواء دون استشارة الطبيب.
+            </p>
+          </div>
+
+          <div className="bg-white/10 backdrop-blur-md p-4 rounded-2xl border border-white/10 space-y-2">
+            <div className="font-bold text-teal-300 flex items-center gap-1.5">
+              <span>🧪 التحاليل الدورية المطلوبة</span>
+            </div>
+            <p className="text-indigo-100 leading-relaxed">
+              فحص الدهون الشامل (Lipid Profile: LDL &lt; 55 mg/dL)، وظائف الكلى والبوتاسيوم، وصورة الدم الكاملة (CBC) في الأسبوع الأول، ثم شهرياً لمدة 3 أشهر.
+            </p>
+          </div>
+
+          <div className="bg-white/10 backdrop-blur-md p-4 rounded-2xl border border-white/10 space-y-2">
+            <div className="font-bold text-amber-300 flex items-center gap-1.5">
+              <span>🚨 علامات الإنذار المبكر (Red Flags)</span>
+            </div>
+            <p className="text-indigo-100 leading-relaxed">
+              الراجِع الطوارئ فوراً في حال حدوث: عودة ألم الصدر الذبحي، ضيق مفاجئ بالتنفس، ظهور كدمات جلدية واسعة أو نزيف لثوي مستمر، أو تورم بالساقين.
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* Main Grid: Vitals & Logging */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Blood Pressure Trends Chart */}
