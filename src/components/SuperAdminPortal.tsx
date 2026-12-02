@@ -94,6 +94,7 @@ import UserManagement from './UserManagement';
 import AIKnowledgeBaseManager from './AIKnowledgeBaseManager';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { PaginationControls } from './PaginationControls';
+import SystemStatusPanel from './SystemStatusPanel';
 
 interface SuperAdminPortalProps {
   onBack: () => void;
@@ -1376,27 +1377,7 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
           <div className="space-y-6">
             {/* Quick Analytics & Health status */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="bg-white/80 backdrop-blur-xl border border-white/80 p-5 rounded-3xl space-y-3 shadow-[0_8px_30px_rgba(15,23,42,0.04)]">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-500">حالة خوادم السحابة وقواعد البيانات</span>
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
-                </div>
-                <div className="text-xl font-black text-slate-900">المنظومة تعمل بكفاءة 100%</div>
-                <ul className="text-xs text-slate-600 space-y-1.5 pt-2 border-t border-slate-100">
-                  <li className="flex items-center justify-between">
-                    <span>Firestore Database</span>
-                    <span className="text-emerald-700 font-bold">متصل (Connected)</span>
-                  </li>
-                  <li className="flex items-center justify-between">
-                    <span>Gemini 1.5 Flash API</span>
-                    <span className="text-emerald-700 font-bold">نشط (Operational)</span>
-                  </li>
-                  <li className="flex items-center justify-between">
-                    <span>Google Calendar Sync</span>
-                    <span className="text-teal-700 font-bold">جاهز ومفعل</span>
-                  </li>
-                </ul>
-              </div>
+              <SystemStatusPanel isRTL={isRTL} />
 
               <div className="bg-white/80 backdrop-blur-xl border border-white/80 p-5 rounded-3xl space-y-3 shadow-[0_8px_30px_rgba(15,23,42,0.04)]">
                 <span className="text-xs font-bold text-slate-500 block">توزيع الاشتراكات على الباقات</span>
@@ -2313,4 +2294,4 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
       )}
     </div>
   );
-}
+  }
