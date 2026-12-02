@@ -32,6 +32,39 @@ import DigitalReceiptModal, { ReceiptData } from './DigitalReceiptModal';
 import { format, addDays } from 'date-fns';
 import { ar } from 'date-fns/locale';
 
+
+/** Default length of a single appointment slot when the clinic has not set one. */
+const DEFAULT_SLOT_MINUTES = 20;
+const MAX_SLOTS_PER_DAY = 40;
+
+/** "16:00" -> "1600" so it is a safe Firestore map key. */
+function slotKey(time: string): string {
+  return time.replace(':', '');
+}
+
+/** Build the day's appointment times from the clinic's working hours. */
+function buildTimeSlots(startTime: string, endTime: string, stepMinutes: number): string[] {
+  const toMinutes = (value: string) => {
+    const parts = String(value || '').split(':');
+    const hours = Number(parts[0]);
+    const minutes = Number(parts[1]);
+    if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return NaN;
+    return hours * 60 + minutes;
+  };
+  const start = toMinutes(startTime);
+  const end = toMinutes(endTime);
+  const step = stepMinutes >= 5 && stepMinutes <= 120 ? stepMinutes : DEFAULT_SLOT_MINUTES;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return [];
+
+  const slots: string[] = [];
+  for (let minute = start; minute + step <= end && slots.length < MAX_SLOTS_PER_DAY; minute += step) {
+    const hours = Math.floor(minute / 60);
+    const mins = minute % 60;
+    slots.push(`${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`);
+  }
+  return slots;
+}
+
 export default function PatientBookingView({
   clinicCode: urlClinicCode = '',
   onBackToMain
@@ -51,14 +84,18 @@ export default function PatientBookingView({
     remaining: number;
     isFull: boolean;
     dayOfWeek: number;
+    slots: Array<{ time: string; taken: number; isFull: boolean }>;
+    freeSlotCount: number;
   }>>([]);
 
   const [selectedDateStr, setSelectedDateStr] = useState<string>('');
+  const [selectedTime, setSelectedTime] = useState<string>('');
   const [patientName, setPatientName] = useState<string>('');
   const [patientPhone, setPatientPhone] = useState<string>('');
   const [patientAge, setPatientAge] = useState<string>('');
   const [visitType, setVisitType] = useState<'كشف عيادة' | 'متابعة' | 'فحص إيكو'>('كشف عيادة');
 
+  const [bookedSlotsByDate, setBookedSlotsByDate] = useState<Record<string, Record<string, number>>>({});
   const [loadingDays, setLoadingDays] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [bookingError, setBookingError] = useState<string>('');
@@ -120,11 +157,22 @@ export default function PatientBookingView({
         // Read ONLY non-PII slot_counts summary subcollection (never query patient appointments publicly)
         const slotCountsSnap = await getDocs(collection(db, 'doctor_schedules', resolvedDocId, 'slot_counts'));
         const bookedCountByDate: Record<string, number> = {};
+        const perSlotBookings: Record<string, Record<string, number>> = {};
         slotCountsSnap.forEach((sDoc) => {
           const data = sDoc.data();
           const dateKey = data.date || sDoc.id;
           bookedCountByDate[dateKey] = Math.max(0, Number(data.count) || 0);
+          if (data.slots && typeof data.slots === 'object') {
+            const cleaned: Record<string, number> = {};
+            Object.keys(data.slots).forEach((key) => {
+              cleaned[key] = Math.max(0, Number(data.slots[key]) || 0);
+            });
+            perSlotBookings[dateKey] = cleaned;
+          }
         });
+        setBookedSlotsByDate(perSlotBookings);
+
+        const slotStepMinutes = Number((schedData as any).slotDurationMinutes) || DEFAULT_SLOT_MINUTES;
 
         const daysList = [];
         const today = new Date();
@@ -138,7 +186,14 @@ export default function PatientBookingView({
             const dateStr = format(checkDate, 'yyyy-MM-dd');
             const bookedCount = bookedCountByDate[dateStr] || 0;
             const maxCap = matchingConfig.maxCapacity || 10;
-            const remaining = Math.max(0, maxCap - bookedCount);
+            const takenToday = perSlotBookings[dateStr] || {};
+            const daySlots = buildTimeSlots(matchingConfig.startTime, matchingConfig.endTime, slotStepMinutes).map((time) => {
+              const taken = takenToday[slotKey(time)] || 0;
+              return { time, taken, isFull: taken >= 1 };
+            });
+            const freeSlotCount = daySlots.filter((slot) => !slot.isFull).length;
+            // A day stays bookable while it has both capacity left and a free appointment time.
+            const remaining = Math.max(0, Math.min(maxCap - bookedCount, freeSlotCount));
             const isFull = remaining === 0;
 
             daysList.push({
@@ -149,7 +204,9 @@ export default function PatientBookingView({
               maxCapacity: maxCap,
               currentBooked: bookedCount,
               remaining,
-              isFull
+              isFull,
+              slots: daySlots,
+              freeSlotCount
             });
           }
         }
@@ -159,6 +216,8 @@ export default function PatientBookingView({
           const firstAvailable = daysList.find(d => !d.isFull) || daysList[0];
           setSelectedDateStr(firstAvailable.dateStr);
           setIsWaitlistMode(firstAvailable.isFull);
+          const firstFreeSlot = firstAvailable.slots.find(slot => !slot.isFull);
+          setSelectedTime(firstFreeSlot ? firstFreeSlot.time : '');
         }
       } catch (err) {
         console.error('Error loading clinic slots:', err);
@@ -174,6 +233,8 @@ export default function PatientBookingView({
     setSelectedDateStr(dayObj.dateStr);
     setIsWaitlistMode(dayObj.isFull);
     setWaitlistAddedSuccess(false);
+    const firstFreeSlot = dayObj.slots.find(slot => !slot.isFull);
+    setSelectedTime(firstFreeSlot ? firstFreeSlot.time : '');
   };
 
   const renderHeaderLogo = () => {
@@ -201,6 +262,10 @@ export default function PatientBookingView({
     setBookingError('');
     if (!patientName.trim() || !patientPhone.trim() || !patientAge.trim() || !selectedDateStr) {
       setBookingError('يرجى استكمال جميع البيانات المطلوبة (الاسم، الهاتف، والسن).');
+      return;
+    }
+    if (!isWaitlistMode && !selectedTime) {
+      setBookingError('يرجى اختيار وقت الموعد من الأوقات المتاحة.');
       return;
     }
 
@@ -253,7 +318,7 @@ export default function PatientBookingView({
         patientPhone: patientPhone.trim(),
         patientAge: patientAge.trim(),
         date: selectedDateStr,
-        startTime: `${selectedDateStr}T16:00:00`,
+        startTime: `${selectedDateStr}T${selectedTime || '16:00'}:00`,
         queueNumber,
         type: visitType,
         status: 'Scheduled',
@@ -261,16 +326,21 @@ export default function PatientBookingView({
       };
 
       const docRef = await addDoc(collection(db, 'appointments'), newAppointment);
+      const slotPayload = {
+        date: selectedDateStr,
+        doctorId: targetDoctorId,
+        count: increment(1),
+        updatedAt: new Date().toISOString()
+      };
+      // Record the chosen time too, so the same slot is not offered twice. Older
+      // security rules only allow the day counter, so fall back to that.
       await setDoc(
         slotCountRef,
-        {
-          date: selectedDateStr,
-          doctorId: targetDoctorId,
-          count: increment(1),
-          updatedAt: new Date().toISOString()
-        },
+        { ...slotPayload, [`slots.${slotKey(selectedTime || '16:00')}`]: increment(1) },
         { merge: true }
-      ).catch(() => {});
+      ).catch(() =>
+        setDoc(slotCountRef, slotPayload, { merge: true }).catch(() => {})
+      );
 
       const receipt: ReceiptData = {
         appointmentId: docRef.id,
@@ -419,6 +489,52 @@ export default function PatientBookingView({
                 )}
               </div>
 
+              {/* Step 2: Select appointment time from the clinic's real capacity */}
+              {!isWaitlistMode && availableDays.length > 0 && (() => {
+                const selectedDay = availableDays.find(d => d.dateStr === selectedDateStr);
+                const daySlots = selectedDay ? selectedDay.slots : [];
+                if (daySlots.length === 0) return null;
+                return (
+                  <div className="space-y-3 pt-2 border-t border-slate-100">
+                    <label className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                      <Clock size={16} className="text-teal-600" />
+                      <span>2. اختر وقت الموعد:</span>
+                    </label>
+                    <p className="text-[11px] text-slate-500 font-medium">
+                      الأوقات المتاحة فعلياً في هذا اليوم حسب سعة العيادة. الوقت المحجوز يظهر مغلقاً.
+                    </p>
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                      {daySlots.map((slot) => {
+                        const isPicked = selectedTime === slot.time;
+                        return (
+                          <button
+                            key={slot.time}
+                            type="button"
+                            disabled={slot.isFull}
+                            onClick={() => setSelectedTime(slot.time)}
+                            className={`py-2 rounded-xl border text-xs font-black transition-all ${
+                              slot.isFull
+                                ? 'bg-slate-100 border-slate-200 text-slate-400 line-through cursor-not-allowed'
+                                : isPicked
+                                  ? 'bg-teal-600 border-teal-700 text-white shadow-sm'
+                                  : 'bg-white border-slate-200 text-slate-800 hover:border-teal-500 hover:text-teal-700'
+                            }`}
+                          >
+                            {slot.time}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {selectedTime && (
+                      <div className="text-[11px] font-bold text-teal-800 bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 flex items-center gap-1.5">
+                        <CheckCircle2 size={14} />
+                        <span>الموعد المختار: {selectedTime} — {selectedDay ? selectedDay.formattedDisplay : ''}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* Waitlist Warning Notice if Selected Day is Full */}
               {isWaitlistMode && !waitlistAddedSuccess && (
                 <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs space-y-2">
@@ -458,7 +574,7 @@ export default function PatientBookingView({
                   <div className="space-y-3 pt-2 border-t border-slate-100">
                     <label className="text-xs font-black text-slate-900 flex items-center gap-1.5">
                       <User size={16} className="text-teal-600" />
-                      <span>2. أدخل بيانات المريض الكشف:</span>
+                      <span>3. أدخل بيانات المريض الكشف:</span>
                     </label>
 
                     <div className="space-y-3">
