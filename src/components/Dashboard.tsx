@@ -257,12 +257,8 @@ export default function Dashboard({
       }
 
       try {
-        const pQ = isReceptionist
-          ? query(collection(db, 'patients'), where('staffUids', 'array-contains', authUid))
-          : query(collection(db, 'patients'), where('doctorId', '==', currentDoctorId));
-        const aQ = isReceptionist
-          ? query(collection(db, 'appointments'), where('staffUids', 'array-contains', authUid))
-          : query(collection(db, 'appointments'), where('doctorId', '==', currentDoctorId));
+        const pQ = query(collection(db, 'patients'), where('doctorId', '==', currentDoctorId));
+        const aQ = query(collection(db, 'appointments'), where('doctorId', '==', currentDoctorId));
 
         const [pSnap, aSnap] = await Promise.all([getDocs(pQ), getDocs(aQ)]);
 
@@ -775,6 +771,7 @@ export default function Dashboard({
               doctorId={currentDoctorId}
               doctorName={currentDoctorName}
               staffRole={staffRole}
+              staffName={staffName}
               onOpenNewPatientModal={() => setShowNewPatient(true)}
               onPatientDeleted={() => setPatientsRefreshKey((k) => k + 1)}
               refreshKey={patientsRefreshKey}
@@ -1110,4 +1107,4 @@ export default function Dashboard({
       )}
     </div>
   );
-}
+      }
