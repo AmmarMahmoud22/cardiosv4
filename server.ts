@@ -256,6 +256,75 @@ app.post('/api/patient-login', async (req, res) => {
   }
 });
 
+/**
+ * Real system status for the admin panel: every row is an actual check made
+ * right now, not a static label.
+ */
+app.get('/api/health', requireUser, async (_req, res) => {
+  type Check = { id: string; label: string; ok: boolean; detail: string; latencyMs?: number };
+  const checks: Check[] = [];
+  const serviceAccount = canUseAdminData();
+
+  // 1) Firestore read
+  const firestoreStart = Date.now();
+  let firestoreOk = false;
+  let firestoreDetail = '';
+  try {
+    if (!serviceAccount) {
+      firestoreDetail = 'لا يوجد حساب خدمة على الخادم للتحقق';
+    } else {
+      const firestore = getAdminFirestore(getAdminApp());
+      const snapshot = await Promise.race([
+        firestore.collection('plans').limit(1).get(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('انتهت مهلة القراءة')), 4000))
+      ]);
+      firestoreOk = true;
+      firestoreDetail = `قراءة ناجحة (${snapshot.size} سجل)`;
+    }
+  } catch (err) {
+    firestoreDetail = err instanceof Error ? err.message : 'فشل الاتصال';
+  }
+  checks.push({ id: 'firestore', label: 'Firestore Database', ok: firestoreOk, detail: firestoreDetail, latencyMs: Date.now() - firestoreStart });
+
+  // 2) AI provider key
+  const hasKey = Boolean(getApiKey());
+  checks.push({ id: 'ai', label: 'Gemini API', ok: hasKey, detail: hasKey ? 'مفتاح API مضبوط على الخادم' : 'لا يوجد مفتاح API' });
+
+  // 3) Firebase Auth
+  const authStart = Date.now();
+  let authOk = false;
+  let authDetail = 'لا يمكن التحقق بدون حساب خدمة';
+  if (serviceAccount) {
+    try {
+      await Promise.race([
+        getAdminAuth(getAdminApp()).listUsers(1),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('انتهت مهلة المصادقة')), 4000))
+      ]);
+      authOk = true;
+      authDetail = 'خدمة المصادقة تستجيب';
+    } catch (err) {
+      authDetail = err instanceof Error ? err.message : 'تعذر الوصول لخدمة المصادقة';
+    }
+  }
+  checks.push({ id: 'auth', label: 'Firebase Auth', ok: authOk, detail: authDetail, latencyMs: Date.now() - authStart });
+
+  // 4) Service account for privileged reads
+  checks.push({
+    id: 'serviceAccount',
+    label: 'حساب الخدمة (قراءة الإدارة)',
+    ok: serviceAccount,
+    detail: serviceAccount ? 'مضبوط' : 'غير مضبوط'
+  });
+
+  res.json({
+    ok: checks.every((check) => check.ok),
+    checks,
+    serverTime: new Date().toISOString(),
+    version: String(process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 7) || 'local',
+    uptimeSeconds: Math.round(process.uptime())
+  });
+});
+
 app.post('/api/consult-ai', requireUser, requireAiQuota, async (req, res) => {
   const { vitals, patientName } = req.body;
   const prompt = `Patient: ${patientName}. Vitals: ${JSON.stringify(vitals)}. Provide cardiology clinical advice regarding hypertension management based on these vitals.`;
