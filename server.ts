@@ -92,6 +92,92 @@ async function requireUser(req: express.Request, res: express.Response, next: ex
   }
 }
 
+/**
+ * Server-side AI quota. The browser used to count questions after the fact, so a
+ * client could simply skip that step. Every AI request now reserves a question
+ * from the clinic's monthly allowance inside a Firestore transaction, and is
+ * refused once the allowance (or an admin block) is reached.
+ */
+async function reserveAiQuestion(uid: string): Promise<{ allowed: boolean; used: number; limit: number; reason?: string }> {
+  if (!canUseAdminData()) {
+    // Without a service account the server cannot read the clinic record; the
+    // in-memory rate limiter in requireUser still applies.
+    return { allowed: true, used: 0, limit: -1 };
+  }
+  const firestore = getAdminFirestore(getAdminApp());
+  const doctorRef = firestore.collection('doctors').doc(uid);
+  return firestore.runTransaction(async (tx) => {
+    const snap = await tx.get(doctorRef);
+    if (!snap.exists) return { allowed: true, used: 0, limit: -1 };
+    const data = snap.data() as any;
+    const now = new Date();
+    const limit = typeof data.aiQuotaLimit === 'number' ? data.aiQuotaLimit : 200;
+    let used = typeof data.aiQueriesUsed === 'number' ? data.aiQueriesUsed : 0;
+
+    if (data.isAiBlocked === true) {
+      return { allowed: false, used, limit, reason: 'blocked' };
+    }
+    if (limit === -1) {
+      tx.update(doctorRef, { aiQueriesUsed: used + 1, updatedAt: now.toISOString() });
+      return { allowed: true, used: used + 1, limit };
+    }
+
+    const resetAtRaw = typeof data.aiQuotaResetAt === 'string' ? data.aiQuotaResetAt : '';
+    const resetAt = resetAtRaw ? new Date(resetAtRaw) : null;
+    const sameMonth = Boolean(
+      resetAt && !Number.isNaN(resetAt.getTime())
+        && resetAt.getUTCFullYear() === now.getUTCFullYear()
+        && resetAt.getUTCMonth() === now.getUTCMonth()
+    );
+    if (!sameMonth) {
+      // New month: start the allowance over.
+      used = 0;
+    }
+    if (used >= limit) {
+      return { allowed: false, used, limit, reason: 'quota' };
+    }
+    tx.update(doctorRef, {
+      aiQueriesUsed: used + 1,
+      aiQuotaResetAt: sameMonth ? resetAtRaw : now.toISOString(),
+      updatedAt: now.toISOString()
+    });
+    return { allowed: true, used: used + 1, limit };
+  });
+}
+
+const AI_QUOTA_MESSAGE =
+  'تم استهلاك حصة الذكاء الاصطناعي المتاحة لهذا الحساب. لم يتم إنشاء أي تحليل. ' +
+  'تواصل مع إدارة المنصة لزيادة الحصة الشهرية أو انتظر بداية الشهر القادم.';
+
+const AI_BLOCKED_MESSAGE =
+  'استخدام الذكاء الاصطناعي موقوف لهذا الحساب من إدارة المنصة. لم يتم إنشاء أي تحليل.';
+
+/** Middleware: refuse the request when the clinic has no AI allowance left. */
+async function requireAiQuota(req: express.Request, res: express.Response, next: express.NextFunction) {
+  try {
+    const usage = await reserveAiQuestion(String((req as any).uid || ''));
+    if (!usage.allowed) {
+      const message = usage.reason === 'blocked' ? AI_BLOCKED_MESSAGE : AI_QUOTA_MESSAGE;
+      return res.status(429).json({
+        error: message,
+        response: message,
+        advice: message,
+        citations: [],
+        refused: true,
+        quotaExceeded: true,
+        aiQueriesUsed: usage.used,
+        aiQuotaLimit: usage.limit
+      });
+    }
+    (req as any).aiUsage = usage;
+    return next();
+  } catch (err) {
+    // Never fail closed on a quota bookkeeping error: the AI itself still works.
+    console.warn('AI quota check failed:', err);
+    return next();
+  }
+}
+
 const AI_UNAVAILABLE_MESSAGE =
   '⚠️ خدمة الذكاء الاصطناعي غير متاحة حالياً. لم يتم إنشاء أي تحليل أو توصية. ' +
   'راجع بيانات المريض والمراجع الطبية مباشرة، وأعد المحاولة لاحقاً.';
@@ -170,7 +256,7 @@ app.post('/api/patient-login', async (req, res) => {
   }
 });
 
-app.post('/api/consult-ai', requireUser, async (req, res) => {
+app.post('/api/consult-ai', requireUser, requireAiQuota, async (req, res) => {
   const { vitals, patientName } = req.body;
   const prompt = `Patient: ${patientName}. Vitals: ${JSON.stringify(vitals)}. Provide cardiology clinical advice regarding hypertension management based on these vitals.`;
 
@@ -304,7 +390,7 @@ function isEmergencyPresentation(text: string): boolean {
   return EMERGENCY_PATTERNS.some((re) => re.test(t));
 }
 
-app.post('/api/chat', requireUser, async (req, res) => {
+app.post('/api/chat', requireUser, requireAiQuota, async (req, res) => {
   const {
     history,
     message,
@@ -609,4 +695,3 @@ if (!process.env.VERCEL) {
 }
 
 export default app;
-
