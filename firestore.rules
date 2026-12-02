@@ -76,6 +76,17 @@ service cloud.firestore {
         && (request.auth.uid in getDoctorData(doctorId).staffUids);
     }
 
+    // Same clinic check as isVerifiedStaffOfDoctor but reads the doctor document
+    // once per path (Firestore caches identical document reads inside a request),
+    // so clinic staff can list their clinic's records without per-document lookups.
+    function isStaffOfClinicDoc(doctorId) {
+      return isSignedIn()
+        && isValidId(doctorId)
+        && ('staffUids' in getDoctorData(doctorId))
+        && isValidStaffList(getDoctorData(doctorId).staffUids)
+        && (request.auth.uid in getDoctorData(doctorId).staffUids);
+    }
+
     function patientExists(patientId) {
       return isValidId(patientId) && exists(/databases/$(database)/documents/patients/$(patientId));
     }
@@ -326,7 +337,7 @@ service cloud.firestore {
           'id', 'doctorId', 'doctorName', 'clinicCode', 'staffUids', 'patientUid',
           'name', 'nameEn', 'phone', 'dob', 'age', 'gender', 'nationalId', 'address',
           'status', 'diagnosis', 'riskTier', 'targetBP', 'ef', 'allergies', 'smoker',
-          'securityToken', 'accessToken', 'labs', 'initialVitals', 'createdAt', 'updatedAt'
+          'securityToken', 'accessToken', 'cardRevoked', 'cardRevokedAt', 'labs', 'initialVitals', 'createdAt', 'updatedAt'
         ])
         && isNonEmptyStr(data.doctorId, 128)
         && isNonEmptyStr(data.name, 200)
@@ -1008,6 +1019,7 @@ service cloud.firestore {
         isAdmin()
         || existing().doctorId == request.auth.uid
         || isActiveClinicStaff(existing())
+        || isStaffOfClinicDoc(existing().doctorId)
         || (('clinicCode' in existing()) && isLinkedLabForClinic(existing().clinicCode))
         || (('patientUid' in existing()) && existing().patientUid == request.auth.uid)
         || isPatientSession(patientId)
@@ -1016,6 +1028,7 @@ service cloud.firestore {
         isAdmin()
         || existing().doctorId == request.auth.uid
         || isActiveClinicStaff(existing())
+        || isStaffOfClinicDoc(existing().doctorId)
         || (('clinicCode' in existing()) && isLinkedLabForClinic(existing().clinicCode))
       );
       allow create: if isValidId(patientId)
@@ -1029,24 +1042,30 @@ service cloud.firestore {
         );
       allow update: if isValidId(patientId)
         && isSignedIn()
-        && isValidPatient(incoming())
         && unchanged('doctorId')
         && unchanged('createdAt')
         && (
+          (
+            existing().doctorId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['staffUids', 'updatedAt'])
+            && isValidStaffList(incoming().staffUids)
+          )
+          ||
+          (isValidPatient(incoming()) && (
           isAdmin()
           || (
             existing().doctorId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'nameEn', 'phone', 'dob', 'age', 'gender', 'nationalId', 'address',
               'status', 'diagnosis', 'riskTier', 'targetBP', 'ef', 'allergies', 'smoker',
-              'clinicCode', 'staffUids', 'securityToken', 'accessToken', 'labs', 'updatedAt'
+              'clinicCode', 'staffUids', 'securityToken', 'accessToken', 'cardRevoked', 'cardRevokedAt', 'labs', 'updatedAt'
             ])
           )
           || (
-            isActiveClinicStaff(existing())
+            (isActiveClinicStaff(existing()) || isStaffOfClinicDoc(existing().doctorId))
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'nameEn', 'phone', 'dob', 'age', 'gender', 'nationalId', 'address',
-              'securityToken', 'accessToken', 'updatedAt'
+              'securityToken', 'accessToken', 'cardRevoked', 'updatedAt'
             ])
           )
           || (
@@ -1054,6 +1073,7 @@ service cloud.firestore {
             && isLinkedLabForClinic(existing().clinicCode)
             && incoming().diff(existing()).affectedKeys().hasOnly(['labs', 'status', 'updatedAt'])
           )
+          ))
         );
       allow delete: if isValidId(patientId) && isSignedIn() && (isAdmin() || existing().doctorId == request.auth.uid);
 
@@ -1240,8 +1260,8 @@ service cloud.firestore {
 
     // --- APPOINTMENTS (Clinic Visits & QR Public Booking) ---
     match /appointments/{appointmentId} {
-      allow get: if isValidId(appointmentId) && isSignedIn() && (isAdmin() || isDoctorOrStaffData(existing()));
-      allow list: if isSignedIn() && (isAdmin() || isDoctorOrStaffData(existing()));
+      allow get: if isValidId(appointmentId) && isSignedIn() && (isAdmin() || isDoctorOrStaffData(existing()) || isStaffOfClinicDoc(existing().doctorId));
+      allow list: if isSignedIn() && (isAdmin() || isDoctorOrStaffData(existing()) || isStaffOfClinicDoc(existing().doctorId));
       allow create: if isValidId(appointmentId)
         && isValidAppointment(incoming())
         && doctorExists(incoming().doctorId)
@@ -1370,8 +1390,8 @@ service cloud.firestore {
 
     // --- SUBSCRIPTION PLANS ---
     match /plans/{planId} {
-      allow get: if isValidId(planId) && existing().price >= 0;
-      allow list: if existing().price >= 0;
+      allow get: if isValidId(planId) && isSignedIn() && (isAdmin() || (('price' in existing()) && existing().price is number && existing().price >= 0));
+      allow list: if isSignedIn() && (isAdmin() || (('price' in existing()) && existing().price is number && existing().price >= 0));
       allow create, update: if isValidId(planId) && isAdmin() && isValidPlan(incoming());
       allow delete: if isValidId(planId) && isAdmin();
     }
