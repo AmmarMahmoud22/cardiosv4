@@ -14,6 +14,7 @@ import {
   Stethoscope
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { computeAscvdRisk, ASCVD_RANGES, type AscvdRace } from '../lib/ascvdRisk';
 
 interface Props {
   onClose: () => void;
@@ -41,6 +42,7 @@ export default function ClinicalCalculatorsModal({
   // ----------------------------------------------------
   const [age, setAge] = useState<number>(patientAge);
   const [gender, setGender] = useState<'male' | 'female'>(initialGender);
+  const [race, setRace] = useState<AscvdRace>('white');
   const [systolic, setSystolic] = useState<number>(initialSystolic);
   const [totalCholesterol, setTotalCholesterol] = useState<number>(210);
   const [hdlCholesterol, setHdlCholesterol] = useState<number>(44);
@@ -48,56 +50,28 @@ export default function ClinicalCalculatorsModal({
   const [isDiabetic, setIsDiabetic] = useState<boolean>(false);
   const [onHypertensionTreatment, setOnHypertensionTreatment] = useState<boolean>(true);
 
-  // Approximate validated Pooled Cohort Equations for ASCVD 10-year risk
-  const calculateAscvd = (): {score: number; category: string; color: string; statin: string} => {
-    // Baseline risk model approximation
-    let base = 0;
-    if (gender === 'male') {
-      base = (age - 40) * 0.45 + (systolic - 120) * 0.12 + (totalCholesterol - 180) * 0.06 - (hdlCholesterol - 50) * 0.15;
-      if (isSmoker) base += 5.2;
-      if (isDiabetic) base += 5.8;
-      if (onHypertensionTreatment) base += 2.5;
-    } else {
-      base = (age - 40) * 0.35 + (systolic - 120) * 0.11 + (totalCholesterol - 180) * 0.05 - (hdlCholesterol - 50) * 0.14;
-      if (isSmoker) base += 4.5;
-      if (isDiabetic) base += 6.5;
-      if (onHypertensionTreatment) base += 2.8;
-    }
-
-    const calculated = Math.max(1.2, Math.min(65.0, Number((base > 0 ? base : 2.5).toFixed(1))));
-
-    if (calculated < 5) {
-      return {
-        score: calculated,
-        category: 'خطر منخفض (Low Risk < 5%)',
-        color: 'text-emerald-700 bg-emerald-50 border-emerald-200',
-        statin: 'التأكيد على نمط الحياة الصحي والنشاط البدني دون الحاجة للستاتين حالياً.'
-      };
-    } else if (calculated < 7.5) {
-      return {
-        score: calculated,
-        category: 'خطر حدّي (Borderline 5% - 7.4%)',
-        color: 'text-amber-700 bg-amber-50 border-amber-200',
-        statin: 'مناقشة عوامل تعزيز الخطر (Risk Enhancers). يُنصح بجرعة خفيفة إلى متوسطة من الستاتين إذا كان هناك تاريخ عائلي مبكر.'
-      };
-    } else if (calculated < 20) {
-      return {
-        score: calculated,
-        category: 'خطر متوسط (Intermediate 7.5% - 19.9%)',
-        color: 'text-orange-700 bg-orange-50 border-orange-200',
-        statin: 'موصى به بقوة: ستاتين متوسط القوة (Moderate-intensity Statin مثل Atorvastatin 20mg أو Rosuvastatin 10mg) لخفض LDL بنسبة 30-49%.'
-      };
-    } else {
-      return {
-        score: calculated,
-        category: 'خطر مرتفع جداً (High Risk ≥ 20%)',
-        color: 'text-red-700 bg-red-50 border-red-200',
-        statin: 'علاج حاسم: ستاتين عالي القوة (High-intensity Statin مثل Atorvastatin 40-80mg أو Rosuvastatin 20-40mg) لخفض LDL > 50% مع تقييم إضافة Ezetimibe.'
-      };
-    }
+  // 2013 ACC/AHA Pooled Cohort Equations (Goff 2013, Appendix 7 Table A).
+  // Implemented in src/lib/ascvdRisk.ts with the published coefficients,
+  // age interaction terms, race-specific strata and validated input ranges.
+  const ascvd = computeAscvdRisk({
+    age,
+    gender,
+    race,
+    totalCholesterol,
+    hdlCholesterol,
+    systolicBp: systolic,
+    onHypertensionTreatment,
+    isSmoker,
+    isDiabetic
+  });
+  const ascvdResult = {
+    score: ascvd.score,
+    category: ascvd.category,
+    color: ascvd.color,
+    statin: ascvd.statin
   };
+  const ascvdWarnings = ascvd.warnings;
 
-  const ascvdResult = calculateAscvd();
 
   // ----------------------------------------------------
   // 2. CHA₂DS₂-VASc Calculator State (AFib Stroke Risk)
@@ -250,10 +224,10 @@ export default function ClinicalCalculatorsModal({
             </div>
             <div>
               <h3 className="font-bold text-base text-white">
-                {isRTL ? 'حاسبات القلب السريرية المعتمدة (Cardiology Clinical Calculators)' : 'Evidence-Based Cardiology Risk Calculators (ESC & ACC/AHA)'}
+                {isRTL ? 'حاسبات القلب السريرية (Cardiology Clinical Calculators)' : 'Evidence-Based Cardiology Risk Calculators (ESC & ACC/AHA)'}
               </h3>
               <p className="text-xs text-slate-400">
-                {isRTL ? 'حساب المخاطر وفق إرشادات جمعية القلب الأوروبية والأمريكية (ESC & ACC/AHA)' : '10-Year ASCVD Risk, CHA₂DS₂-VASc AF Stroke Score, and LVMI / Diastolic Function'}
+                {isRTL ? 'خطر ASCVD بمعادلات Pooled Cohort (Goff 2013 / ACC-AHA)، وCHA₂DS₂-VASc، ومؤشرات LVMI' : '10-Year ASCVD Risk, CHA₂DS₂-VASc AF Stroke Score, and LVMI / Diastolic Function'}
               </p>
             </div>
           </div>
@@ -315,7 +289,7 @@ export default function ClinicalCalculatorsModal({
                 <div className="text-xs text-blue-900">
                   <p className="font-semibold">تقييم مخاطر النوبات القلبية والسكتة الدماغية خلال الـ 10 سنوات القادمة</p>
                   <p className="text-blue-700 mt-0.5 leading-relaxed">
-                    استناداً إلى معادلات المجموعات المجمعة (Pooled Cohort Risk Assessment) لتوجيه العلاج الوقائي بالستاتين ومضادات الصفائح.
+                    استناداً إلى معادلات المجموعات المجمعة الرسمية (Pooled Cohort Equations — Goff 2013) بمعاملاتها الأصلية وحدود تفاعل السن، لتوجيه العلاج الوقائي بالستاتين. المعادلة معتمدة للأعمار 40-79 سنة.
                   </p>
                 </div>
               </div>
@@ -326,8 +300,8 @@ export default function ClinicalCalculatorsModal({
                   <label className="block text-xs font-semibold text-slate-700 mb-1">العمر (سنة)</label>
                   <input
                     type="number"
-                    min="20"
-                    max="85"
+                    min={ASCVD_RANGES.ageMin}
+                    max={ASCVD_RANGES.ageMax}
                     value={age}
                     onChange={e => setAge(Number(e.target.value))}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono"
@@ -343,6 +317,18 @@ export default function ClinicalCalculatorsModal({
                   >
                     <option value="male">ذكر (Male)</option>
                     <option value="female">أنثى (Female)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">العرق (لمعادلة المخاطر)</label>
+                  <select
+                    value={race}
+                    onChange={e => setRace(e.target.value as AscvdRace)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="white">أبيض / غير أفريقي أمريكي (White / Other)</option>
+                    <option value="black">أفريقي أمريكي (African American)</option>
                   </select>
                 </div>
 
@@ -435,6 +421,18 @@ export default function ClinicalCalculatorsModal({
                   <span className="text-xs font-bold block mb-1">التوصية الدوائية السريرية (Clinical Guideline):</span>
                   <p className="text-xs leading-relaxed font-medium">{ascvdResult.statin}</p>
                 </div>
+
+                {ascvdWarnings.length > 0 && (
+                  <div className="mt-3 pt-3 border-t border-current/20 space-y-1">
+                    <span className="text-xs font-bold flex items-center gap-1">
+                      <AlertTriangle size={13} />
+                      تنبيه: المدخلات خارج نطاق المعادلة
+                    </span>
+                    {ascvdWarnings.map(w => (
+                      <p key={w} className="text-[11px] leading-relaxed font-medium opacity-90">• {w}</p>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
