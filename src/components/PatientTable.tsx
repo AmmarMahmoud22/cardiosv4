@@ -31,6 +31,7 @@ export default function PatientTable({
   doctorId = '',
   doctorName,
   staffRole = 'doctor',
+  staffName = '',
   onOpenNewPatientModal,
   onPatientDeleted,
   refreshKey = 0
@@ -39,6 +40,7 @@ export default function PatientTable({
   doctorId?: string;
   doctorName?: string;
   staffRole?: StaffRole;
+  staffName?: string;
   onOpenNewPatientModal?: () => void;
   onPatientDeleted?: (id: string) => void;
   refreshKey?: number;
@@ -75,18 +77,25 @@ export default function PatientTable({
       }
       setLoading(true);
       try {
-        const q = isReceptionist
-          ? query(
-              collection(db, 'patients'),
-              where('staffUids', 'array-contains', authUid),
-              limit(SERVER_BATCH_SIZE)
-            )
-          : query(
-              collection(db, 'patients'),
-              where('doctorId', '==', doctorId),
-              limit(SERVER_BATCH_SIZE)
-            );
-        const querySnapshot = await getDocs(q);
+        const clinicQuery = query(
+          collection(db, 'patients'),
+          where('doctorId', '==', doctorId),
+          limit(SERVER_BATCH_SIZE)
+        );
+        const staffQuery = query(
+          collection(db, 'patients'),
+          where('staffUids', 'array-contains', authUid),
+          limit(SERVER_BATCH_SIZE)
+        );
+        let querySnapshot;
+        try {
+          querySnapshot = await getDocs(clinicQuery);
+        } catch (err) {
+          if (!isReceptionist) throw err;
+          // Older patient records may predate the staff link; fall back to the
+          // per-document staff list.
+          querySnapshot = await getDocs(staffQuery);
+        }
         if (isCancelled) return;
         const patientsData = (querySnapshot.docs.map(d => ({id: d.id, ...d.data()})) as Patient[])
           .filter((p) => !isReceptionist || p.doctorId === doctorId);
@@ -111,19 +120,12 @@ export default function PatientTable({
     if (!doctorId || !authUid || !lastDocCursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const nextQ = isReceptionist
-        ? query(
-            collection(db, 'patients'),
-            where('staffUids', 'array-contains', authUid),
-            startAfter(lastDocCursor),
-            limit(SERVER_BATCH_SIZE)
-          )
-        : query(
-            collection(db, 'patients'),
-            where('doctorId', '==', doctorId),
-            startAfter(lastDocCursor),
-            limit(SERVER_BATCH_SIZE)
-          );
+      const nextQ = query(
+        collection(db, 'patients'),
+        where('doctorId', '==', doctorId),
+        startAfter(lastDocCursor),
+        limit(SERVER_BATCH_SIZE)
+      );
       const snap = await getDocs(nextQ);
       const moreData = (snap.docs.map(d => ({id: d.id, ...d.data()})) as Patient[])
         .filter((p) => !isReceptionist || p.doctorId === doctorId);
@@ -368,10 +370,16 @@ export default function PatientTable({
                       <Stethoscope size={24} />
                     </div>
                     <h3 className="font-black text-sm text-slate-900">
-                      {doctorName ? `أهلاً بك يا د/ ${doctorName}` : 'سجل عيادتك الطبية المعزولة'}
+                      {isReceptionist
+                        ? `أهلاً بك يا ${staffName || 'طاقم العيادة'}`
+                        : doctorName
+                        ? `أهلاً بك يا د/ ${doctorName}`
+                        : 'سجل عيادتك الطبية المعزولة'}
                     </h3>
                     <p className="text-xs text-slate-500 leading-relaxed max-w-sm mx-auto">
-                      لا يوجد مرضى مسجلين في حسابك السريري بعد. سجل عيادتك معزول تماماً ومحمي ولا يستطيع أي طبيب آخر بالمنصة الإطلاع عليه.
+                      {isReceptionist
+                        ? 'لا يوجد مرضى مسجلين في عيادة الطبيب بعد. تقدر تضيف مريض جديد من زر «مريض جديد»، وكل مرضى العيادة بيظهروا هنا.'
+                        : 'لا يوجد مرضى مسجلين في حسابك السريري بعد. سجل عيادتك معزول تماماً ومحمي ولا يستطيع أي طبيب آخر بالمنصة الإطلاع عليه.'}
                     </p>
                     {onOpenNewPatientModal && (
                       <button
@@ -480,10 +488,16 @@ export default function PatientTable({
               <Stethoscope size={22} />
             </div>
             <h3 className="font-black text-sm text-slate-900">
-              {doctorName ? `أهلاً بك يا د/ ${doctorName}` : 'سجل عيادتك الطبية المعزولة'}
+              {isReceptionist
+                ? `أهلاً بك يا ${staffName || 'طاقم العيادة'}`
+                : doctorName
+                ? `أهلاً بك يا د/ ${doctorName}`
+                : 'سجل عيادتك الطبية المعزولة'}
             </h3>
             <p className="text-xs text-slate-500 leading-relaxed max-w-xs mx-auto">
-              لا يوجد مرضى مسجلين في حسابك السريري بعد. يمكنك إضافة مريض جديد للبدء.
+              {isReceptionist
+                ? 'لا يوجد مرضى مسجلين في عيادة الطبيب بعد. يمكنك إضافة مريض جديد للبدء.'
+                : 'لا يوجد مرضى مسجلين في حسابك السريري بعد. يمكنك إضافة مريض جديد للبدء.'}
             </p>
             {onOpenNewPatientModal && (
               <button
