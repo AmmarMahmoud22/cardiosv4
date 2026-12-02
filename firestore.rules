@@ -922,7 +922,9 @@ service cloud.firestore {
 
       match /slot_counts/{dateId} {
         allow get: if isValidId(doctorId) && isValidId(dateId) && (isSignedIn() || existing().count >= 0);
-        allow list: if existing().doctorId == doctorId;
+        // The public booking page must read the day counters without signing in;
+        // they hold only a number per day (and per time), never patient data.
+        allow list: if isValidId(doctorId);
         allow create: if isValidId(doctorId)
           && isValidId(dateId)
           && isValidSlotCount(incoming())
