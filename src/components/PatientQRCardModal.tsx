@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {X, Printer, Share2, QrCode, Smartphone, CheckCircle, ShieldCheck, Copy} from 'lucide-react';
+import {X, Printer, Share2, QrCode, Smartphone, CheckCircle, ShieldCheck, Copy, RefreshCw, ShieldOff, AlertTriangle} from 'lucide-react';
 import {doc, getDoc, setDoc} from 'firebase/firestore';
 import {db} from '../lib/firebase';
 import {generatePatientToken, isStrongPatientToken} from '../lib/patientAuth';
@@ -28,6 +28,9 @@ export default function PatientQRCardModal({
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://cardios-clinic.app';
   const [patientToken, setPatientToken] = useState<string>('');
   const [tokenError, setTokenError] = useState<string>('');
+  const [cardRevoked, setCardRevoked] = useState<boolean>(false);
+  const [tokenBusy, setTokenBusy] = useState<boolean>(false);
+  const [confirmRevoke, setConfirmRevoke] = useState<boolean>(false);
   const portalUrl = `${currentOrigin}/?patientId=${patientId}&portal=true&token=${patientToken}`;
   const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(portalUrl)}&color=1e3a8a&bgcolor=ffffff`;
 
@@ -39,13 +42,22 @@ export default function PatientQRCardModal({
       try {
         const pRef = doc(db, 'patients', patientId);
         const snap = await getDoc(pRef);
-        const stored = snap.exists() ? (snap.data().accessToken || snap.data().securityToken) : '';
+        const data = snap.exists() ? snap.data() : {};
+        const stored = data.accessToken || data.securityToken || '';
+        // A revoked card must stay revoked until a clinician issues a new token.
+        if (data.cardRevoked === true) {
+          if (!cancelled) {
+            setCardRevoked(true);
+            setPatientToken('');
+          }
+          return;
+        }
         if (isStrongPatientToken(stored)) {
           if (!cancelled) setPatientToken(stored);
           return;
         }
         const fresh = generatePatientToken();
-        await setDoc(pRef, {accessToken: fresh, securityToken: fresh}, {merge: true});
+        await setDoc(pRef, {accessToken: fresh, securityToken: fresh, cardRevoked: false}, {merge: true});
         if (!cancelled) setPatientToken(fresh);
       } catch (e) {
         console.warn('Failed to load or issue the patient card token:', e);
@@ -56,6 +68,61 @@ export default function PatientQRCardModal({
       cancelled = true;
     };
   }, [patientId]);
+
+  const rotateCardToken = async () => {
+    if (tokenBusy) return;
+    setTokenBusy(true);
+    setTokenError('');
+    try {
+      const fresh = generatePatientToken();
+      await setDoc(
+        doc(db, 'patients', patientId),
+        {
+          accessToken: fresh,
+          securityToken: fresh,
+          cardRevoked: false,
+          cardRevokedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        },
+        {merge: true}
+      );
+      setPatientToken(fresh);
+      setCardRevoked(false);
+      setConfirmRevoke(false);
+    } catch (e) {
+      console.warn('Failed to rotate the patient card token:', e);
+      setTokenError('تعذر إصدار رمز جديد. تأكد من تسجيل الدخول بحساب الطبيب صاحب العيادة.');
+    } finally {
+      setTokenBusy(false);
+    }
+  };
+
+  const revokeCardToken = async () => {
+    if (tokenBusy) return;
+    setTokenBusy(true);
+    setTokenError('');
+    try {
+      await setDoc(
+        doc(db, 'patients', patientId),
+        {
+          accessToken: '',
+          securityToken: '',
+          cardRevoked: true,
+          cardRevokedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        },
+        {merge: true}
+      );
+      setPatientToken('');
+      setCardRevoked(true);
+      setConfirmRevoke(false);
+    } catch (e) {
+      console.warn('Failed to revoke the patient card token:', e);
+      setTokenError('تعذر إلغاء الرمز. تأكد من تسجيل الدخول بحساب الطبيب صاحب العيادة.');
+    } finally {
+      setTokenBusy(false);
+    }
+  };
 
   const whatsappText = `*كارت المتابعة الذكية - ${resolvedClinicName}* 🫀
 عزيزي المريض: *${patientName}*
@@ -127,13 +194,23 @@ ${clinicPhone ? `\n📞 *هاتف العيادة:* ${clinicPhone}` : ''}
             </div>
 
             {/* QR Code Container */}
-            <div className="p-3 bg-white rounded-xl border border-gray-200 shadow-2xs inline-block mb-4">
-              <img
-                src={qrImageUrl}
-                alt={`QR Access code for ${patientName}`}
-                className="w-48 h-48 mx-auto"
-              />
-            </div>
+            {cardRevoked ? (
+              <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl mb-4 text-center" dir="rtl">
+                <ShieldOff size={28} className="mx-auto text-rose-600 mb-1" />
+                <p className="text-xs font-bold text-rose-800">رمز الكارت ملغي</p>
+                <p className="text-[11px] text-rose-700 mt-1 leading-relaxed">
+                  الرابط والـQR القديم لم يعودا يفتحان ملف المريض. اضغط «إصدار رمز جديد» لعمل كارت جديد.
+                </p>
+              </div>
+            ) : (
+              <div className="p-3 bg-white rounded-xl border border-gray-200 shadow-2xs inline-block mb-4">
+                <img
+                  src={qrImageUrl}
+                  alt={`QR Access code for ${patientName}`}
+                  className="w-48 h-48 mx-auto"
+                />
+              </div>
+            )}
 
             {/* Scan Instructions */}
             <div className="text-left text-xs text-gray-600 space-y-1.5 bg-gray-50 p-3 rounded-xl border border-gray-200 mb-2" dir="rtl">
@@ -159,7 +236,14 @@ ${clinicPhone ? `\n📞 *هاتف العيادة:* ${clinicPhone}` : ''}
         </div>
 
         {/* Modal Actions Footer */}
-        <div className="p-4 bg-white border-t border-gray-200 flex items-center justify-end gap-2 no-print">
+        {tokenError && (
+          <div className="px-4 pb-2 no-print">
+            <p className="text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2" dir="rtl">
+              {tokenError}
+            </p>
+          </div>
+        )}
+        <div className="p-4 bg-white border-t border-gray-200 flex items-center justify-end gap-2 no-print flex-wrap">
           <a
             href={whatsappUrl}
             target="_blank"
@@ -176,6 +260,35 @@ ${clinicPhone ? `\n📞 *هاتف العيادة:* ${clinicPhone}` : ''}
             <Printer size={15} />
             <span>Print Access Card</span>
           </button>
+          <button
+            onClick={rotateCardToken}
+            disabled={tokenBusy}
+            title="يصدر رمزاً جديداً ويلغي كل الروابط القديمة"
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-slate-700 hover:bg-slate-800 disabled:opacity-50 text-white shadow-xs transition-all active:scale-95"
+          >
+            <RefreshCw size={14} />
+            <span>{tokenBusy ? 'جارٍ التنفيذ…' : 'إصدار رمز جديد'}</span>
+          </button>
+          {confirmRevoke ? (
+            <button
+              onClick={revokeCardToken}
+              disabled={tokenBusy}
+              className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white shadow-xs transition-all active:scale-95"
+            >
+              <AlertTriangle size={14} />
+              <span>تأكيد الإلغاء</span>
+            </button>
+          ) : (
+            <button
+              onClick={() => setConfirmRevoke(true)}
+              disabled={tokenBusy || cardRevoked}
+              title="يلغي رمز الكارت الحالي فوراً"
+              className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border border-rose-300 text-rose-700 hover:bg-rose-50 disabled:opacity-40 shadow-xs transition-all active:scale-95"
+            >
+              <ShieldOff size={14} />
+              <span>إلغاء الرمز</span>
+            </button>
+          )}
         </div>
       </div>
     </div>
