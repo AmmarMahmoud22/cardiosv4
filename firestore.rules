@@ -261,7 +261,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'doctorId', 'doctorName', 'clinicName', 'specialty', 'clinicCode', 'clinicCodeUpper',
           'clinicLogoUrl', 'clinicLogoIcon', 'status', 'staffUids', 'workingDays',
-          'instructions', 'schedule', 'consultationFee', 'followupFee', 'updatedAt'
+          'instructions', 'schedule', 'consultationFee', 'followupFee', 'updatedAt',
+          'slotDurationMinutes'
         ])
         && isNonEmptyStr(data.doctorId, 128)
         && isNonEmptyStr(data.clinicCode, 64)
@@ -278,12 +279,14 @@ service cloud.firestore {
         && (!('schedule' in data) || data.schedule is map)
         && (!('consultationFee' in data) || (data.consultationFee is number && data.consultationFee >= 0))
         && (!('followupFee' in data) || (data.followupFee is number && data.followupFee >= 0))
+        && (!('slotDurationMinutes' in data) || (data.slotDurationMinutes is number && data.slotDurationMinutes >= 5 && data.slotDurationMinutes <= 120))
         && (!('updatedAt' in data) || isStr(data.updatedAt, 64));
     }
 
     function isValidSlotCount(data) {
       return data.keys().hasAll(['date', 'doctorId', 'count'])
-        && data.keys().hasOnly(['date', 'doctorId', 'count', 'updatedAt'])
+        && data.keys().hasOnly(['date', 'doctorId', 'count', 'updatedAt', 'slots'])
+        && (!('slots' in data) || (data.slots is map && data.slots.size() <= 60))
         && isNonEmptyStr(data.date, 20)
         && isNonEmptyStr(data.doctorId, 128)
         && data.count is number && data.count >= 0 && data.count <= 500
