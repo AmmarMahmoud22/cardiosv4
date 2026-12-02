@@ -43,6 +43,16 @@ function getAdminApp() {
   return initializeApp({ projectId: firebaseWebConfig.projectId });
 }
 
+/**
+ * The app runs against a named Firestore database, so the admin SDK must be
+ * pointed at it explicitly; the default database has none of the app's data.
+ */
+function getAdminDb() {
+  const app = getAdminApp();
+  const databaseId = (firebaseWebConfig as any).firestoreDatabaseId;
+  return databaseId ? getAdminFirestore(app, databaseId) : getAdminFirestore(app);
+}
+
 function canUseAdminData(): boolean {
   return Boolean(process.env.FIREBASE_SERVICE_ACCOUNT || process.env.FIRESTORE_EMULATOR_HOST);
 }
@@ -104,7 +114,7 @@ async function reserveAiQuestion(uid: string): Promise<{ allowed: boolean; used:
     // in-memory rate limiter in requireUser still applies.
     return { allowed: true, used: 0, limit: -1 };
   }
-  const firestore = getAdminFirestore(getAdminApp());
+  const firestore = getAdminDb();
   const doctorRef = firestore.collection('doctors').doc(uid);
   return firestore.runTransaction(async (tx) => {
     const snap = await tx.get(doctorRef);
@@ -273,7 +283,7 @@ app.get('/api/health', requireUser, async (req, res) => {
     if (!serviceAccount) {
       firestoreDetail = 'لا يوجد حساب خدمة على الخادم للتحقق';
     } else {
-      const firestore = getAdminFirestore(getAdminApp());
+      const firestore = getAdminDb();
       const snapshot = await Promise.race([
         firestore.collection('doctors').limit(1).get(),
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error('انتهت مهلة القراءة')), 4000))
