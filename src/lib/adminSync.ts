@@ -171,6 +171,17 @@ export async function markSeedFlags(update: {
   }
 }
 
+/**
+ * Working hours a new clinic starts with, so the public booking page offers real
+ * appointment times before the doctor has opened the schedule settings.
+ */
+export const DEFAULT_WORKING_DAYS = [
+  { dayOfWeek: 6, dayNameAr: 'السبت', enabled: true, maxCapacity: 10, startTime: '16:00', endTime: '21:00' },
+  { dayOfWeek: 0, dayNameAr: 'الأحد', enabled: true, maxCapacity: 10, startTime: '16:00', endTime: '21:00' },
+  { dayOfWeek: 2, dayNameAr: 'الثلاثاء', enabled: true, maxCapacity: 10, startTime: '16:00', endTime: '21:00' },
+  { dayOfWeek: 4, dayNameAr: 'الخميس', enabled: true, maxCapacity: 12, startTime: '16:00', endTime: '22:00' }
+];
+
 export async function syncDoctorScheduleSummary(params: {
   doctorId: string;
   doctorName: string;
@@ -179,6 +190,7 @@ export async function syncDoctorScheduleSummary(params: {
   specialty?: string;
   status?: string;
   schedule?: any;
+  workingDays?: Array<{ dayOfWeek: number; dayNameAr: string; enabled: boolean; maxCapacity: number; startTime: string; endTime: string }>;
   consultationFee?: number;
   followupFee?: number;
 }): Promise<void> {
@@ -194,6 +206,7 @@ export async function syncDoctorScheduleSummary(params: {
         clinicCodeUpper: params.clinicCode.trim().toUpperCase(),
         specialty: params.specialty || 'استشاري أمراض القلب والقسطرة',
         status: params.status || 'active',
+        workingDays: params.workingDays || DEFAULT_WORKING_DAYS,
         ...(params.schedule ? { schedule: params.schedule } : {}),
         ...(typeof params.consultationFee === 'number' ? { consultationFee: params.consultationFee } : {}),
         ...(typeof params.followupFee === 'number' ? { followupFee: params.followupFee } : {}),
@@ -801,5 +814,4 @@ export async function purgeAllNonPrimaryAccounts(
 
   return { deletedCount };
 }
-
 
