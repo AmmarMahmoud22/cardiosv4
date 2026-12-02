@@ -1,4 +1,5 @@
 import { DoctorWithSubscription, Plan } from '../types/subscription';
+import { downloadXlsx, XlsxCell } from './xlsx';
 
 /**
  * Download a CSV file with UTF-8 BOM for proper Arabic support in Microsoft Excel
@@ -20,6 +21,11 @@ function downloadCSV(csvContent: string, fileName: string) {
  * Export all doctors and their subscription status to an Excel/CSV file
  */
 export function exportDoctorsToCSV(doctors: DoctorWithSubscription[], plans: Plan[]) {
+  // Kept under the historical name for existing call sites; this now writes a real .xlsx workbook.
+  return exportDoctorsToXLSX(doctors, plans);
+}
+
+function exportDoctorsToCSVLegacy(doctors: DoctorWithSubscription[], plans: Plan[]) {
   const headers = [
     'اسم الطبيب',
     'اسم العيادة',
@@ -87,6 +93,11 @@ export function exportDoctorsToCSV(doctors: DoctorWithSubscription[], plans: Pla
  * Export Financial Summary & MRR projection to CSV
  */
 export function exportFinancialSummaryToCSV(doctors: DoctorWithSubscription[], plans: Plan[]) {
+  // Kept under the historical name for existing call sites; this now writes a real .xlsx workbook.
+  return exportFinancialSummaryToXLSX(doctors, plans);
+}
+
+function exportFinancialSummaryToCSVLegacy(doctors: DoctorWithSubscription[], plans: Plan[]) {
   const activeDoctors = doctors.filter(d => d.status === 'active');
   const totalMRR = activeDoctors.reduce((acc, curr) => {
     const p = plans.find(plan => plan.id === curr.planId);
@@ -434,4 +445,114 @@ export function openAdminPrintableReport(data: {
   } else if (iframe.parentNode) {
     iframe.parentNode.removeChild(iframe);
   }
+}
+
+/**
+ * Export all doctors and their subscription status as a real Excel workbook (.xlsx)
+ */
+export function exportDoctorsToXLSX(doctors: DoctorWithSubscription[], plans: Plan[]) {
+  const headers = [
+    'اسم الطبيب',
+    'اسم العيادة',
+    'كود العيادة',
+    'التخصص الطبي',
+    'رقم ترخيص المهنة',
+    'حالة الاعتماد',
+    'الباقة الحالية',
+    'قيمة الاشتراك (EGP)',
+    'تاريخ انتهاء الاشتراك',
+    'حالة الحساب',
+    'عدد المرضى',
+    'الروشتات المصدرة',
+    'تقارير الإيكو',
+    'استهلاك الذكاء الاصطناعي',
+    'الحد الشهري لـ AI',
+    'حالة AI',
+    'رقم الهاتف',
+    'البريد الإلكتروني'
+  ];
+
+  const rows = doctors.map(doc => {
+    const plan = plans.find(p => p.id === doc.planId);
+    const planPrice = Number(plan ? plan.price : 500) || 0;
+    const statusArabic =
+      doc.status === 'active' ? 'نشط' :
+      doc.status === 'suspended' ? 'مجمد' :
+      doc.status === 'pending' ? 'بانتظار الاعتماد' :
+      doc.status === 'trial' ? 'تجريبي' : 'منتهي';
+    const verificationArabic =
+      doc.verificationStatus === 'verified' ? 'معتمد رسمياً' :
+      doc.verificationStatus === 'pending' ? 'قيد التدقيق' : 'غير معتمد';
+
+    return [
+      doc.name || '',
+      doc.clinicName || '',
+      doc.clinicCode || '',
+      doc.specialty || '',
+      doc.medicalLicenseNumber || 'قيد التسجيل',
+      verificationArabic,
+      doc.planName || (plan ? plan.name : 'باقة العيادة الذكية'),
+      planPrice,
+      doc.subscriptionExpiresAt || '',
+      statusArabic,
+      Number(doc.patientCount ?? 0) || 0,
+      Number(doc.prescriptionsIssued ?? 0) || 0,
+      Number(doc.echoReportsCount ?? 0) || 0,
+      Number(doc.aiQueriesUsed ?? 0) || 0,
+      Number(doc.aiQuotaLimit ?? 200) || 0,
+      doc.isAiBlocked ? 'محظور' : 'مفعل',
+      doc.phone || '',
+      doc.email || ''
+    ] as XlsxCell[];
+  });
+
+  const dateStr = new Date().toISOString().slice(0, 10);
+  downloadXlsx(
+    [{ name: 'كشف الأطباء', rows: [headers as XlsxCell[], ...rows] }],
+    `CardioSaaS_Doctors_Report_${dateStr}.xlsx`
+  );
+}
+
+/**
+ * Export the financial summary and plan breakdown as a real Excel workbook (.xlsx)
+ */
+export function exportFinancialSummaryToXLSX(doctors: DoctorWithSubscription[], plans: Plan[]) {
+  const activeDoctors = doctors.filter(d => d.status === 'active');
+  const totalMRR = activeDoctors.reduce((acc, curr) => {
+    const p = plans.find(plan => plan.id === curr.planId);
+    return acc + (p?.price || 500);
+  }, 0);
+  const totalARR = totalMRR * 12;
+  const totalAiQueries = doctors.reduce((acc, curr) => acc + (curr.aiQueriesUsed || 0), 0);
+  const estimatedAiCostEgp = Math.round(totalAiQueries * 0.05);
+  const netEstimatedMonthlyProfit = Math.max(0, totalMRR - estimatedAiCostEgp);
+
+  const summaryRows: XlsxCell[][] = [
+    ['المؤشر المالي', 'القيمة'],
+    ['إجمالي العيادات المشتركة', doctors.length],
+    ['العيادات النشطة حالياً', activeDoctors.length],
+    ['العائد الشهري المتكرر (MRR) - EGP', totalMRR],
+    ['العائد السنوي المتوقع (ARR) - EGP', totalARR],
+    ['إجمالي استعلامات الذكاء الاصطناعي', totalAiQueries],
+    ['تكلفة استهلاك AI التقديرية - EGP', estimatedAiCostEgp],
+    ['صافي الدخل التشغيلي التقديري - EGP', netEstimatedMonthlyProfit]
+  ];
+
+  const breakdownRows: XlsxCell[][] = [
+    ['اسم الباقة', 'سعر الباقة', 'العملة', 'دورة الفوترة', 'عدد المشتركين النشطين', 'الإيراد الشهري (EGP)', 'الإيراد السنوي (EGP)'],
+    ...plans.map(p => {
+      const count = activeDoctors.filter(d => d.planId === p.id).length;
+      const subtotal = count * (Number(p.price) || 0);
+      return [p.name, Number(p.price) || 0, p.currency || 'EGP', p.billingCycle || '', count, subtotal, subtotal * 12] as XlsxCell[];
+    })
+  ];
+
+  const dateStr = new Date().toISOString().slice(0, 10);
+  downloadXlsx(
+    [
+      { name: 'الملخص المالي', rows: summaryRows },
+      { name: 'تفصيل الباقات', rows: breakdownRows }
+    ],
+    `CardioSaaS_Financial_Summary_${dateStr}.xlsx`
+  );
 }
