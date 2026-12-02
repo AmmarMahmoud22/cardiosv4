@@ -199,14 +199,20 @@ export default function GeminiChat({
 
       const data = await response.json();
 
-      // Count this AI question against the clinic's monthly quota. The security
-      // rules allow a doctor to update aiQueriesUsed on their own record.
-      const chatUser = auth.currentUser;
-      if (response.ok && chatUser) {
-        updateDoc(doc(db, 'doctors', chatUser.uid), {
-          aiQueriesUsed: increment(1),
-          updatedAt: new Date().toISOString()
-        }).catch((err) => console.warn('AI usage counter note:', err));
+      // The monthly quota is reserved on the server before the model is called,
+      // so the browser no longer counts questions (a client could skip that).
+      if (response.status === 429) {
+        setMessages([
+          ...newMessages,
+          {
+            role: 'model',
+            text: data.response || 'تم استهلاك حصة الذكاء الاصطناعي المتاحة لهذا الحساب.',
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            citations: [],
+            refused: true
+          }
+        ]);
+        return;
       }
       const replyTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       setMessages([
@@ -588,4 +594,3 @@ export default function GeminiChat({
     </>
   );
 }
-
