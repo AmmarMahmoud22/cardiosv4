@@ -5,6 +5,27 @@ import {db, auth} from '../lib/firebase';
 import {StaffRole} from '../types/clinic';
 import {AlertCircle, CheckCircle, ShieldCheck, MessageCircle, Clock} from 'lucide-react';
 
+// Vitals timestamps arrive as an ISO string, a Firestore Timestamp, or an older value
+// such as "13T13:14:01.181Z-12-2026" (an ISO string split on "-" and reversed).
+// Normalise all of them to one readable local date and time.
+const formatAlertTime = (value: any): string => {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const render = (d: Date) => {
+    if (!d || isNaN(d.getTime())) return '';
+    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} • ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+  if (value === null || value === undefined || value === '') return 'اليوم';
+  if (value instanceof Date) return render(value) || 'اليوم';
+  if (typeof value?.toDate === 'function') return render(value.toDate()) || 'اليوم';
+  const raw = String(value).trim();
+  const legacy = raw.match(/^(\d{1,2})T(\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?)-(\d{1,2})-(\d{4})$/);
+  if (legacy) {
+    const repaired = render(new Date(`${legacy[4]}-${pad(Number(legacy[3]))}-${pad(Number(legacy[1]))}T${legacy[2]}`));
+    if (repaired) return repaired;
+  }
+  return render(new Date(raw)) || raw;
+};
+
 export default function AlertPanel({
   doctorId = '',
   staffRole = 'doctor'
@@ -192,7 +213,7 @@ export default function AlertPanel({
               <div>
                 <p className="font-bold text-xs text-red-900">{(Number(alert.systolic) < 90 || Number(alert.diastolic) < 60) ? 'قراءة ضغط منخفضة' : 'قراءة ضغط مرتفعة'}: {alert.systolic}/{alert.diastolic} mmHg</p>
                 <p className="text-[11px] text-slate-600 mt-0.5">
-                  المريض: {alert.patientName || alert.patientId || 'غير محدد'} • {alert.timestamp || 'اليوم'}
+                  المريض: {alert.patientName || alert.patientId || 'غير محدد'} • {formatAlertTime(alert.timestamp)}
                 </p>
               </div>
               <button
