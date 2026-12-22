@@ -50,6 +50,7 @@ import ClinicStaffModal from './ClinicStaffModal';
 import { PWAInstallButton } from './PWAInstallButton';
 import { DoctorScheduleSettings } from '../types/appointment';
 import { StaffRole } from '../types/clinic';
+import { isActiveRpmAlert } from '../lib/vitalsAlerts';
 
 export default function Dashboard({
   onLogout,
@@ -113,10 +114,13 @@ export default function Dashboard({
   const [realStats, setRealStats] = useState({
     activePatients: 0,
     pendingLabs: 0,
-    rpmAlerts: 0,
     todayAppointments: 0,
     completedAppointments: 0
   });
+
+  // Active RPM alerts, counted from the same vitals records and the same rule the
+  // AlertPanel below uses, so the KPI tile and the alert list always agree.
+  const [liveRpmAlerts, setLiveRpmAlerts] = useState<number>(0);
 
   const [doctorEmail, setDoctorEmail] = useState<string>('');
   const [doctorPhone, setDoctorPhone] = useState<string>('');
@@ -249,7 +253,6 @@ export default function Dashboard({
         setRealStats({
           activePatients: 0,
           pendingLabs: 0,
-          rpmAlerts: 0,
           todayAppointments: 0,
           completedAppointments: 0
         });
@@ -270,7 +273,6 @@ export default function Dashboard({
 
         const activeCount = docPatients.length;
         const labCount = docPatients.filter((p: any) => p.status?.includes('تحاليل') || p.status?.includes('فحص')).length;
-        const alertsCount = docPatients.filter((p: any) => p.status?.includes('تنبيه') || (p.ef && p.ef < 40)).length;
 
         const docAppointments = aSnap.docs
           .map(d => ({ id: d.id, ...d.data() }))
@@ -279,7 +281,6 @@ export default function Dashboard({
         setRealStats({
           activePatients: activeCount,
           pendingLabs: labCount,
-          rpmAlerts: alertsCount,
           todayAppointments: docAppointments.length,
           completedAppointments: docAppointments.filter((a: any) => a.status === 'Completed').length
         });
@@ -290,6 +291,27 @@ export default function Dashboard({
 
     fetchDoctorPatientsAndStats();
   }, [currentDoctorId, showNewPatient, patientsRefreshKey, isReceptionist, authUid]);
+
+  // Live active-alert count for the KPI tile. Reads the same 'vitals' collection with
+  // the same query and the same rule as AlertPanel, so the tile matches the list.
+  useEffect(() => {
+    if (!currentDoctorId || !authUid) {
+      setLiveRpmAlerts(0);
+      return;
+    }
+    const vitalsQuery = isReceptionist
+      ? query(collection(db, 'vitals'), where('staffUids', 'array-contains', authUid))
+      : query(collection(db, 'vitals'), where('doctorId', '==', currentDoctorId));
+    const unsub = onSnapshot(vitalsQuery, (snap) => {
+      const active = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .filter((v: any) => isActiveRpmAlert(v) && v.doctorId === currentDoctorId);
+      setLiveRpmAlerts(active.length);
+    }, (err) => {
+      console.warn('RPM alerts listener notice:', err);
+    });
+    return () => unsub();
+  }, [currentDoctorId, isReceptionist, authUid]);
 
   const handleSendMessage = (e: React.FormEvent) => {
     e.preventDefault();
@@ -401,7 +423,7 @@ export default function Dashboard({
   // Stats values
   const activePatientsVal = `${realStats.activePatients}`;
   const pendingLabsVal = `${realStats.pendingLabs}`;
-  const rpmAlertsVal = `${realStats.rpmAlerts}`;
+  const rpmAlertsVal = `${liveRpmAlerts}`;
   const appointmentsVal = `${realStats.todayAppointments}`;
 
   return (
@@ -1107,4 +1129,4 @@ export default function Dashboard({
       )}
     </div>
   );
-      }
+}
