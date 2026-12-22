@@ -1,6 +1,12 @@
 @import "tailwindcss";
 
 @theme {
+  /* Typography: IBM Plex Sans Arabic first (Arabic + Latin + numerals in one family),
+     then clean Latin fallbacks. Loaded from Google Fonts in index.html. */
+  --font-sans: "IBM Plex Sans Arabic", ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans Arabic", sans-serif;
+  --font-arabic: "IBM Plex Sans Arabic", "Noto Sans Arabic", "Segoe UI", Tahoma, sans-serif;
+
   /* Cardios brand palette - from the client deck (Emerald / White / Light Mint / Navy / Light Gray) */
   /* Brand green: deck emerald (teal-* utilities render the deck greens) */
   --color-teal-50: #ECFDF5;
@@ -70,6 +76,29 @@
   --color-sky-800: #162D3F;
   --color-sky-900: #0F2233;
   --color-sky-950: #0A1826;
+}
+
+/* Apply the Arabic-first stack everywhere (Tailwind preflight already uses --font-sans,
+   this keeps non-utility text, portals and RTL content consistent). */
+html,
+body,
+button,
+input,
+select,
+textarea {
+  font-family: var(--font-sans);
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Arabic glyphs sit taller than Latin; give RTL body text a little more breathing room
+   without overriding explicit Tailwind line-height utilities on components. */
+html[dir="rtl"] body {
+  line-height: 1.7;
 }
 
 @media print {

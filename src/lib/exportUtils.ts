@@ -204,11 +204,14 @@ export function openAdminPrintableReport(data: {
     <html lang="${isEn ? 'en' : 'ar'}" dir="${isEn ? 'ltr' : 'rtl'}">
     <head>
       <meta charset="UTF-8">
+      <link rel="preconnect" href="https://fonts.googleapis.com">
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap">
       <title>${isEn ? 'Executive Admin & Financial Report - CardioSaaS Platform' : 'التقرير الإداري والمالي الشامل - CardioSaaS Platform'}</title>
       <style>
         @page { size: A4; margin: 15mm; }
         body {
-          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+          font-family: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
           color: #0f172a;
           margin: 0;
           padding: 20px;
