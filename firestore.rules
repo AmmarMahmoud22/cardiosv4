@@ -1339,7 +1339,7 @@ service cloud.firestore {
         && isValidVital(incoming())
         && (
           isAdmin()
-          || (isDoctorOrStaffData(existing()) && existing().status != 'acknowledged' && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+          || (isDoctorOrStaffData(existing()) && (!('status' in existing()) || existing().status != 'acknowledged') && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
         );
       allow delete: if isValidId(vitalAlertId) && isSignedIn() && (isAdmin() || existing().doctorId == request.auth.uid);
     }
