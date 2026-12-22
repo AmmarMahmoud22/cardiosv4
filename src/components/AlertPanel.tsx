@@ -3,6 +3,7 @@ import {collection, query, where, orderBy, limit, onSnapshot, updateDoc, doc} fr
 import {onAuthStateChanged} from 'firebase/auth';
 import {db, auth} from '../lib/firebase';
 import {StaffRole} from '../types/clinic';
+import {isAbnormalBp} from '../lib/vitalsAlerts';
 import {AlertCircle, CheckCircle, ShieldCheck, MessageCircle, Clock} from 'lucide-react';
 
 // Vitals timestamps arrive as an ISO string, a Firestore Timestamp, or an older value
@@ -53,7 +54,7 @@ export default function AlertPanel({
     return onSnapshot(q, (snapshot) => {
       const allAlerts = snapshot.docs
         .map(d => ({id: d.id, ...d.data()}))
-        .filter((a: any) => (Number(a.systolic) > 140 || Number(a.systolic) < 90 || Number(a.diastolic) < 60) && a.doctorId === doctorId);
+        .filter((a: any) => isAbnormalBp(a) && a.doctorId === doctorId);
       setAlerts(allAlerts);
     });
   }, [doctorId, staffRole, authUid]);
@@ -240,4 +241,3 @@ export default function AlertPanel({
     </div>
   );
 }
-
