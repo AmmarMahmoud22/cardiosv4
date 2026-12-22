@@ -4,10 +4,12 @@ import {addDoc, collection} from 'firebase/firestore';
 import {db} from '../lib/firebase';
 import PrintableMedicalDocument, {CardiologyReportData} from './PrintableMedicalDocument';
 import ClinicalCalculatorsModal from './ClinicalCalculatorsModal';
+import {describeWriteError} from '../lib/writeDiagnostics';
 
 interface Props {
   patientName: string;
   patientId?: string;
+  initialEf?: number;
   doctorName?: string;
   clinicName?: string;
   specialty?: string;
@@ -57,20 +59,43 @@ const DEFAULT_NORMAL: EchoData = {
   recommendations: 'Continue lifestyle modifications and cardiovascular risk factors control. Routine follow-up after 1 year.'
 };
 
+function buildDefaultEchoData(initialEf?: number): EchoData {
+  const validEf = typeof initialEf === 'number' && initialEf > 0 && initialEf <= 100 ? Math.round(initialEf) : DEFAULT_NORMAL.ef;
+  let conclusion = DEFAULT_NORMAL.conclusion;
+  if (validEf <= 40) {
+    conclusion = `Transthoracic echocardiogram shows reduced LV systolic function (LVEF ${validEf}%, HFrEF). Clinical correlation and GDMT optimization recommended.`;
+  } else if (validEf < 50) {
+    conclusion = `Transthoracic echocardiogram shows mildly reduced LV systolic function (LVEF ${validEf}%, HFmrEF). Regular follow-up and risk-factor control advised.`;
+  } else {
+    conclusion = `Normal resting transthoracic echocardiogram. Preserved LV systolic function (LVEF ${validEf}%). Normal valve morphology with no hemodynamically significant lesions.`;
+  }
+  return {
+    ...DEFAULT_NORMAL,
+    ef: validEf,
+    conclusion
+  };
+}
+
 export default function CardiologyReport({
   patientName,
   patientId,
+  initialEf,
   doctorName = 'الطبيب المعالج',
   clinicName = 'عيادة أمراض القلب والأوعية الدموية',
   specialty = 'استشاري أمراض القلب والقسطرة'
 }: Props) {
-  const [data, setData] = useState<EchoData>(DEFAULT_NORMAL);
+  const [data, setData] = useState<EchoData>(() => buildDefaultEchoData(initialEf));
   const [activeTab, setActiveTab] = useState<'echo' | 'valves' | 'ecg' | 'conclusion'>('echo');
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [saveFeedback, setSaveFeedback] = useState<{ type: 'error' | 'info'; message: string } | null>(null);
+  const [saveFeedback, setSaveFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [showCalcModal, setShowCalcModal] = useState(false);
+
+  useEffect(() => {
+    setData(buildDefaultEchoData(initialEf));
+    setSaveFeedback(null);
+  }, [patientId, initialEf]);
 
   // Quick preset templates
   const applyPreset = (presetName: string) => {
@@ -132,10 +157,17 @@ export default function CardiologyReport({
         createdAt: new Date().toISOString()
       });
       setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 3000);
+      setSaveFeedback({ type: 'success', message: 'تم حفظ تقرير الإيكو ورسم القلب بنجاح في ملف المريض!' });
+      setTimeout(() => setSaveSuccess(false), 4000);
     } catch (e) {
       console.error(e);
-      setSaveFeedback({ type: 'error', message: 'تعذر حفظ التقرير في قاعدة البيانات. يرجى المحاولة مرة أخرى.' });
+      const detail = await describeWriteError(e, patientId).catch(() => '');
+      setSaveFeedback({
+        type: 'error',
+        message: detail
+          ? `تعذر حفظ التقرير في قاعدة البيانات. (${detail})`
+          : 'تعذر حفظ التقرير في قاعدة البيانات. يرجى المحاولة مرة أخرى.'
+      });
     } finally {
       setSaving(false);
     }
@@ -258,9 +290,15 @@ ${data.recommendations}
           <div className={`mt-3 p-2.5 rounded-xl border text-xs font-medium flex items-center gap-2 ${
             saveFeedback.type === 'error'
               ? 'bg-red-50 border-red-200 text-red-700'
+              : saveFeedback.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
               : 'bg-blue-50 border-blue-200 text-blue-700'
           }`}>
-            <AlertTriangle size={14} className="shrink-0" />
+            {saveFeedback.type === 'success' ? (
+              <CheckCircle2 size={14} className="shrink-0" />
+            ) : (
+              <AlertTriangle size={14} className="shrink-0" />
+            )}
             <span>{saveFeedback.message}</span>
           </div>
         )}

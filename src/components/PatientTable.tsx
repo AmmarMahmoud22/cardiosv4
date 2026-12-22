@@ -26,12 +26,19 @@ interface Patient {
   ef?: number;
 }
 
+function formatDoctorGreeting(name?: string): string {
+  if (!name) return '';
+  const cleaned = name.trim().replace(/^(?:د\/|د\.|دكتور\s+|dr\.?\s+)/i, '').trim();
+  return cleaned ? `أهلاً بك يا د/ ${cleaned}` : 'أهلاً بك';
+}
+
 export default function PatientTable({
   onSelectPatient,
   doctorId = '',
   doctorName,
   staffRole = 'doctor',
   staffName = '',
+  activeAlertPatientIds = [],
   onOpenNewPatientModal,
   onPatientDeleted,
   refreshKey = 0
@@ -41,10 +48,12 @@ export default function PatientTable({
   doctorName?: string;
   staffRole?: StaffRole;
   staffName?: string;
+  activeAlertPatientIds?: string[];
   onOpenNewPatientModal?: () => void;
   onPatientDeleted?: (id: string) => void;
   refreshKey?: number;
 }) {
+  const alertPatientSet = useMemo(() => new Set(activeAlertPatientIds), [activeAlertPatientIds]);
   const { language, direction, isRTL } = useLanguage();
   const isReceptionist = staffRole === 'receptionist';
   const [patients, setPatients] = useState<Patient[]>([]);
@@ -177,18 +186,18 @@ export default function PatientTable({
       if (!matchesSearch) return false;
 
       if (filterStatus === 'alerts') {
-        return patient.status?.includes('تنبيه') || patient.status?.includes('Alert');
+        return alertPatientSet.has(patient.id) || patient.status?.includes('تنبيه') || patient.status?.includes('Alert');
       }
       if (filterStatus === 'stable') {
         return patient.status?.includes('مستقر') || patient.status?.includes('Stable');
       }
       if (filterStatus === 'heart-failure') {
-        return (patient.ef && patient.ef < 50) || patient.diagnosis?.includes('قصور');
+        return typeof patient.ef === 'number' && patient.ef > 0 && patient.ef <= 40;
       }
 
       return true;
     });
-  }, [doctorIsolatedPatients, debouncedSearchTerm, filterStatus]);
+  }, [doctorIsolatedPatients, debouncedSearchTerm, filterStatus, alertPatientSet]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -250,7 +259,7 @@ export default function PatientTable({
               : 'bg-red-50 text-red-700 hover:bg-red-100'
           }`}
         >
-          {isRTL ? 'تنبيهات الضغط الحرج' : 'Critical BP Alerts'}
+          {isRTL ? 'تنبيهات الضغط الحرج' : 'Critical BP Alerts'} ({doctorIsolatedPatients.filter(p => alertPatientSet.has(p.id) || p.status?.includes('تنبيه') || p.status?.includes('Alert')).length})
         </button>
         <button
           onClick={() => setFilterStatus('stable')}
@@ -288,7 +297,7 @@ export default function PatientTable({
           </thead>
           <tbody className="divide-y divide-slate-100">
             {paginatedPatients.map((patient) => {
-              const isAlert = patient.status?.includes('تنبيه') || patient.status?.includes('Alert');
+              const isAlert = alertPatientSet.has(patient.id) || patient.status?.includes('تنبيه') || patient.status?.includes('Alert');
               const displayName = (language === 'en' && patient.nameEn) ? patient.nameEn : patient.name;
               return (
                 <tr key={patient.id} className="hover:bg-slate-50/80 transition-colors group">
@@ -320,8 +329,12 @@ export default function PatientTable({
                   <td className="py-3.5 text-center font-mono font-bold">
                     {patient.ef ? (
                       <span className={`px-2 py-0.5 rounded-md text-[11px] ${
-                        patient.ef < 40 ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800'
-                      }`}>
+                        patient.ef <= 40
+                          ? 'bg-red-100 text-red-800'
+                          : patient.ef < 50
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-emerald-100 text-emerald-800'
+                      }`} title={patient.ef <= 40 ? 'HFrEF' : patient.ef < 50 ? 'HFmrEF' : 'HFpEF / Normal'}>
                         {patient.ef}%
                       </span>
                     ) : (
@@ -365,32 +378,58 @@ export default function PatientTable({
             {filteredPatients.length === 0 && !loading && (
               <tr>
                 <td colSpan={5} className="py-12 text-center">
-                  <div className="max-w-md mx-auto space-y-3 p-4 bg-slate-50 border border-dashed border-slate-200 rounded-3xl">
-                    <div className="w-12 h-12 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center mx-auto border border-blue-200">
-                      <Stethoscope size={24} />
-                    </div>
-                    <h3 className="font-black text-sm text-slate-900">
-                      {isReceptionist
-                        ? `أهلاً بك يا ${staffName || 'طاقم العيادة'}`
-                        : doctorName
-                        ? `أهلاً بك يا د/ ${doctorName}`
-                        : 'سجل عيادتك الطبية المعزولة'}
-                    </h3>
-                    <p className="text-xs text-slate-500 leading-relaxed max-w-sm mx-auto">
-                      {isReceptionist
-                        ? 'لا يوجد مرضى مسجلين في عيادة الطبيب بعد. تقدر تضيف مريض جديد من زر «مريض جديد»، وكل مرضى العيادة بيظهروا هنا.'
-                        : 'لا يوجد مرضى مسجلين في حسابك السريري بعد. سجل عيادتك معزول تماماً ومحمي ولا يستطيع أي طبيب آخر بالمنصة الإطلاع عليه.'}
-                    </p>
-                    {onOpenNewPatientModal && (
+                  {doctorIsolatedPatients.length > 0 ? (
+                    <div className="max-w-md mx-auto space-y-3 p-5 bg-slate-50 border border-dashed border-slate-200 rounded-3xl">
+                      <div className="w-12 h-12 rounded-2xl bg-slate-200/70 text-slate-600 flex items-center justify-center mx-auto">
+                        <Filter size={22} />
+                      </div>
+                      <h3 className="font-black text-sm text-slate-900">
+                        {isRTL ? 'لا توجد حالات مطابقة للتصفية أو البحث الحالي' : 'No matching patients for current filter'}
+                      </h3>
+                      <p className="text-xs text-slate-500 leading-relaxed max-w-sm mx-auto">
+                        {isRTL
+                          ? `يوجد ${doctorIsolatedPatients.length} مريض في سجل عيادتك، لكن لا توجد نتائج مطابقة لهذا الفلتر.`
+                          : `You have ${doctorIsolatedPatients.length} patients in your clinic, but none match this filter.`}
+                      </p>
                       <button
-                        onClick={onOpenNewPatientModal}
-                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all inline-flex items-center gap-1.5"
+                        type="button"
+                        onClick={() => {
+                          setFilterStatus('all');
+                          setSearchTerm('');
+                        }}
+                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
                       >
-                        <Sparkles size={14} className="text-blue-200" />
-                        <span>فتح أول ملف مريض في عيادتك الآن</span>
+                        {isRTL ? 'عرض كل المرضى' : 'Show All Patients'}
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  ) : (
+                    <div className="max-w-md mx-auto space-y-3 p-4 bg-slate-50 border border-dashed border-slate-200 rounded-3xl">
+                      <div className="w-12 h-12 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center mx-auto border border-blue-200">
+                        <Stethoscope size={24} />
+                      </div>
+                      <h3 className="font-black text-sm text-slate-900">
+                        {isReceptionist
+                          ? `أهلاً بك يا ${staffName || 'طاقم العيادة'}`
+                          : doctorName
+                          ? formatDoctorGreeting(doctorName)
+                          : 'سجل عيادتك الطبية المعزولة'}
+                      </h3>
+                      <p className="text-xs text-slate-500 leading-relaxed max-w-sm mx-auto">
+                        {isReceptionist
+                          ? 'لا يوجد مرضى مسجلين في عيادة الطبيب بعد. تقدر تضيف مريض جديد من زر «مريض جديد»، وكل مرضى العيادة بيظهروا هنا.'
+                          : 'لا يوجد مرضى مسجلين في حسابك السريري بعد. سجل عيادتك معزول تماماً ومحمي ولا يستطيع أي طبيب آخر بالمنصة الإطلاع عليه.'}
+                      </p>
+                      {onOpenNewPatientModal && (
+                        <button
+                          onClick={onOpenNewPatientModal}
+                          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Sparkles size={14} className="text-blue-200" />
+                          <span>فتح أول ملف مريض في عيادتك الآن</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </td>
               </tr>
             )}
@@ -401,7 +440,7 @@ export default function PatientTable({
       {/* Mobile Card View (< md) */}
       <div className="block md:hidden space-y-3">
         {paginatedPatients.map((patient) => {
-          const isAlert = patient.status?.includes('تنبيه') || patient.status?.includes('Alert');
+          const isAlert = alertPatientSet.has(patient.id) || patient.status?.includes('تنبيه') || patient.status?.includes('Alert');
           return (
             <div
               key={patient.id}
@@ -444,7 +483,11 @@ export default function PatientTable({
                   {patient.ef && (
                     <span
                       className={`px-2 py-0.5 rounded-md font-mono text-[11px] font-black shrink-0 ${
-                        patient.ef < 40 ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800'
+                        patient.ef <= 40
+                          ? 'bg-red-100 text-red-800'
+                          : patient.ef < 50
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-emerald-100 text-emerald-800'
                       }`}
                     >
                       EF: {patient.ef}%
@@ -483,32 +526,58 @@ export default function PatientTable({
         })}
 
         {filteredPatients.length === 0 && !loading && (
-          <div className="py-8 text-center bg-slate-50 border border-dashed border-slate-200 rounded-3xl p-5 space-y-3">
-            <div className="w-12 h-12 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center mx-auto border border-blue-200">
-              <Stethoscope size={22} />
-            </div>
-            <h3 className="font-black text-sm text-slate-900">
-              {isReceptionist
-                ? `أهلاً بك يا ${staffName || 'طاقم العيادة'}`
-                : doctorName
-                ? `أهلاً بك يا د/ ${doctorName}`
-                : 'سجل عيادتك الطبية المعزولة'}
-            </h3>
-            <p className="text-xs text-slate-500 leading-relaxed max-w-xs mx-auto">
-              {isReceptionist
-                ? 'لا يوجد مرضى مسجلين في عيادة الطبيب بعد. يمكنك إضافة مريض جديد للبدء.'
-                : 'لا يوجد مرضى مسجلين في حسابك السريري بعد. يمكنك إضافة مريض جديد للبدء.'}
-            </p>
-            {onOpenNewPatientModal && (
+          doctorIsolatedPatients.length > 0 ? (
+            <div className="py-8 text-center bg-slate-50 border border-dashed border-slate-200 rounded-3xl p-5 space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-slate-200/70 text-slate-600 flex items-center justify-center mx-auto">
+                <Filter size={22} />
+              </div>
+              <h3 className="font-black text-sm text-slate-900">
+                {isRTL ? 'لا توجد حالات مطابقة للتصفية الحالية' : 'No matching patients'}
+              </h3>
+              <p className="text-xs text-slate-500 max-w-xs mx-auto">
+                {isRTL
+                  ? `يوجد ${doctorIsolatedPatients.length} مريض بالعيادة، لكن لا توجد نتائج لهذا الفلتر.`
+                  : `${doctorIsolatedPatients.length} patients exist in your clinic.`}
+              </p>
               <button
-                onClick={onOpenNewPatientModal}
-                className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5"
+                type="button"
+                onClick={() => {
+                  setFilterStatus('all');
+                  setSearchTerm('');
+                }}
+                className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer"
               >
-                <Sparkles size={14} className="text-blue-200" />
-                <span>إضافة أول مريض الآن</span>
+                {isRTL ? 'عرض كل المرضى' : 'Show All Patients'}
               </button>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div className="py-8 text-center bg-slate-50 border border-dashed border-slate-200 rounded-3xl p-5 space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center mx-auto border border-blue-200">
+                <Stethoscope size={22} />
+              </div>
+              <h3 className="font-black text-sm text-slate-900">
+                {isReceptionist
+                  ? `أهلاً بك يا ${staffName || 'طاقم العيادة'}`
+                  : doctorName
+                  ? formatDoctorGreeting(doctorName)
+                  : 'سجل عيادتك الطبية المعزولة'}
+              </h3>
+              <p className="text-xs text-slate-500 leading-relaxed max-w-xs mx-auto">
+                {isReceptionist
+                  ? 'لا يوجد مرضى مسجلين في عيادة الطبيب بعد. يمكنك إضافة مريض جديد للبدء.'
+                  : 'لا يوجد مرضى مسجلين في حسابك السريري بعد. يمكنك إضافة مريض جديد للبدء.'}
+              </p>
+              {onOpenNewPatientModal && (
+                <button
+                  onClick={onOpenNewPatientModal}
+                  className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles size={14} className="text-blue-200" />
+                  <span>إضافة أول مريض الآن</span>
+                </button>
+              )}
+            </div>
+          )
         )}
       </div>
 

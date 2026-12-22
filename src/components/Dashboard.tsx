@@ -28,8 +28,11 @@ import {
   Calculator,
   User,
   Wallet,
-  UserPlus
+  UserPlus,
+  FlaskConical,
+  CheckCircle2
 } from 'lucide-react';
+import NewLabOrderModal from './NewLabOrderModal';
 import { useLanguage, LanguageSwitcher } from '../context/LanguageContext';
 import PatientTable from './PatientTable';
 import PatientProfile from './PatientProfile';
@@ -102,6 +105,8 @@ export default function Dashboard({
   const [showClinicalCalculators, setShowClinicalCalculators] = useState(false);
   const [showUserProfileModal, setShowUserProfileModal] = useState(false);
   const [showClinicStaffModal, setShowClinicStaffModal] = useState(false);
+  const [showNewLabOrderModal, setShowNewLabOrderModal] = useState(false);
+  const [dashboardToast, setDashboardToast] = useState('');
   const [clinicDrawerOpen, setClinicDrawerOpen] = useState(false);
 
   // Doctor account status & AI governance
@@ -119,12 +124,13 @@ export default function Dashboard({
   });
 
   // Active RPM alerts, counted from the same vitals records and the same rule the
-  // AlertPanel below uses, so the KPI tile and the alert list always agree.
+  // AlertPanel below uses, so the KPI tile, patient filter, and alert list always agree.
   const [liveRpmAlerts, setLiveRpmAlerts] = useState<number>(0);
+  const [activeAlertPatientIds, setActiveAlertPatientIds] = useState<string[]>([]);
 
   const [doctorEmail, setDoctorEmail] = useState<string>('');
   const [doctorPhone, setDoctorPhone] = useState<string>('');
-  const [doctorPatients, setDoctorPatients] = useState<Array<{ id: string; name: string; phone?: string }>>([]);
+  const [doctorPatients, setDoctorPatients] = useState<Array<{ id: string; name: string; phone?: string; ef?: number }>>([]);
   const [patientsRefreshKey, setPatientsRefreshKey] = useState<number>(0);
 
   // Guard activeTab if receptionist opens a restricted tab
@@ -269,7 +275,12 @@ export default function Dashboard({
           .map(d => ({ id: d.id, ...d.data() }))
           .filter((p: any) => !isReceptionist || p.doctorId === currentDoctorId);
 
-        setDoctorPatients(docPatients.map((p: any) => ({ id: p.id, name: p.name || `مريض #${p.id}`, phone: p.phone || '' })));
+        setDoctorPatients(docPatients.map((p: any) => ({
+          id: p.id,
+          name: p.name || `مريض #${p.id}`,
+          phone: p.phone || '',
+          ef: typeof p.ef === 'number' && p.ef > 0 ? p.ef : undefined
+        })));
 
         const activeCount = docPatients.length;
         const labCount = docPatients.filter((p: any) => p.status?.includes('تحاليل') || p.status?.includes('فحص')).length;
@@ -297,6 +308,7 @@ export default function Dashboard({
   useEffect(() => {
     if (!currentDoctorId || !authUid) {
       setLiveRpmAlerts(0);
+      setActiveAlertPatientIds([]);
       return;
     }
     const vitalsQuery = isReceptionist
@@ -307,6 +319,8 @@ export default function Dashboard({
         .map(d => ({ id: d.id, ...d.data() }))
         .filter((v: any) => isActiveRpmAlert(v) && v.doctorId === currentDoctorId);
       setLiveRpmAlerts(active.length);
+      const uniqueIds = Array.from(new Set(active.map((v: any) => String(v.patientId || '')).filter(Boolean)));
+      setActiveAlertPatientIds(uniqueIds);
     }, (err) => {
       console.warn('RPM alerts listener notice:', err);
     });
@@ -676,6 +690,14 @@ export default function Dashboard({
                 </button>
 
                 <button
+                  onClick={() => setShowNewLabOrderModal(true)}
+                  className="px-3.5 py-2 bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-200/80 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                >
+                  <FlaskConical size={15} className="text-teal-600" />
+                  <span>طلب تحليل</span>
+                </button>
+
+                <button
                   onClick={() => setShowClinicStaffModal(true)}
                   className="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200/80 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
                 >
@@ -785,6 +807,13 @@ export default function Dashboard({
           </div>
         )}
 
+        {dashboardToast && (
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl p-3.5 text-xs font-bold flex items-center gap-2 shadow-2xs">
+            <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+            <span>{dashboardToast}</span>
+          </div>
+        )}
+
         {/* Tab Content */}
         {activeTab === 'patients' && (
           <div className="space-y-5">
@@ -794,6 +823,7 @@ export default function Dashboard({
               doctorName={currentDoctorName}
               staffRole={staffRole}
               staffName={staffName}
+              activeAlertPatientIds={activeAlertPatientIds}
               onOpenNewPatientModal={() => setShowNewPatient(true)}
               onPatientDeleted={() => setPatientsRefreshKey((k) => k + 1)}
               refreshKey={patientsRefreshKey}
@@ -839,6 +869,7 @@ export default function Dashboard({
               <CardiologyReport
                 patientName={doctorPatients[0].name}
                 patientId={doctorPatients[0].id}
+                initialEf={doctorPatients[0].ef}
                 doctorName={currentDoctorName}
                 clinicName={currentClinicName}
                 specialty={currentSpecialty}
@@ -862,11 +893,21 @@ export default function Dashboard({
 
         {activeTab === 'messages' && (
           <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-5">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
               <div>
                 <h2 className="text-base font-black text-slate-900">مركز الرسائل والتواصل مع المعامل</h2>
                 <p className="text-xs text-slate-500">متابعة إشعارات الفحوصات والتنبيهات الطبية اللحظية</p>
               </div>
+              {!isReceptionist && (
+                <button
+                  type="button"
+                  onClick={() => setShowNewLabOrderModal(true)}
+                  className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FlaskConical size={15} />
+                  <span>طلب تحليل جديد للمعمل</span>
+                </button>
+              )}
             </div>
 
             <form onSubmit={handleSendMessage} className="flex gap-2">
@@ -983,6 +1024,20 @@ export default function Dashboard({
           doctorId={currentDoctorId}
           doctorName={currentDoctorName}
           clinicName={currentClinicName}
+        />
+      )}
+
+      {showNewLabOrderModal && !isReceptionist && (
+        <NewLabOrderModal
+          doctorId={currentDoctorId}
+          doctorName={currentDoctorName}
+          clinicCode={currentClinicCode}
+          staffUids={staffUids}
+          onSuccess={(msg) => {
+            setDashboardToast(msg);
+            setTimeout(() => setDashboardToast(''), 5000);
+          }}
+          onClose={() => setShowNewLabOrderModal(false)}
         />
       )}
 

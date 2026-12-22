@@ -132,7 +132,7 @@ service cloud.firestore {
         && clinicCode.size() <= 64
         && ('linkedClinics' in getLabData())
         && (getLabData().linkedClinics is list)
-        && ((clinicCode in getLabData().linkedClinics) || (clinicCode.upper() in getLabData().linkedClinics));
+        && ((clinicCode in getLabData().linkedClinics) || (clinicCode.upper() in getLabData().linkedClinics) || (clinicCode.lower() in getLabData().linkedClinics));
     }
 
     function patientDocLinkedToLab(patientId) {
@@ -337,16 +337,20 @@ service cloud.firestore {
     function isValidPatient(data) {
       return data.keys().hasAll(['doctorId', 'name'])
         && data.keys().hasOnly([
-          'id', 'doctorId', 'doctorName', 'clinicCode', 'staffUids', 'patientUid',
-          'name', 'nameEn', 'phone', 'dob', 'age', 'gender', 'nationalId', 'address',
-          'status', 'diagnosis', 'riskTier', 'targetBP', 'ef', 'allergies', 'smoker',
-          'securityToken', 'accessToken', 'cardRevoked', 'cardRevokedAt', 'labs', 'initialVitals', 'createdAt', 'updatedAt'
+          'id', 'doctorId', 'doctorName', 'clinicCode', 'clinicName', 'doctorPhone', 'clinicPhone',
+          'staffUids', 'patientUid', 'name', 'nameEn', 'phone', 'dob', 'age', 'gender',
+          'nationalId', 'address', 'status', 'diagnosis', 'riskTier', 'targetBP', 'ef',
+          'allergies', 'smoker', 'securityToken', 'accessToken', 'cardRevoked', 'cardRevokedAt',
+          'labs', 'doctorOrder', 'echo', 'initialVitals', 'createdAt', 'updatedAt'
         ])
         && isNonEmptyStr(data.doctorId, 128)
         && isNonEmptyStr(data.name, 200)
         && (!('id' in data) || isStr(data.id, 128))
         && (!('doctorName' in data) || isStr(data.doctorName, 200))
         && (!('clinicCode' in data) || isStr(data.clinicCode, 64))
+        && (!('clinicName' in data) || isStr(data.clinicName, 200))
+        && (!('doctorPhone' in data) || isStr(data.doctorPhone, 40))
+        && (!('clinicPhone' in data) || isStr(data.clinicPhone, 40))
         && (!('staffUids' in data) || isValidStaffList(data.staffUids))
         && (!('patientUid' in data) || isStr(data.patientUid, 128))
         && (!('nameEn' in data) || isStr(data.nameEn, 200))
@@ -365,7 +369,11 @@ service cloud.firestore {
         && (!('smoker' in data) || (data.smoker is bool || isStr(data.smoker, 32)))
         && (!('securityToken' in data) || isStr(data.securityToken, 128))
         && (!('accessToken' in data) || isStr(data.accessToken, 128))
+        && (!('cardRevoked' in data) || data.cardRevoked is bool)
+        && (!('cardRevokedAt' in data) || isStr(data.cardRevokedAt, 64))
         && (!('labs' in data) || data.labs is map)
+        && (!('doctorOrder' in data) || data.doctorOrder is map)
+        && (!('echo' in data) || data.echo is map)
         && (!('initialVitals' in data) || (data.initialVitals is list && data.initialVitals.size() <= 10))
         && (!('createdAt' in data) || isStr(data.createdAt, 64))
         && (!('updatedAt' in data) || isStr(data.updatedAt, 64));
@@ -409,7 +417,7 @@ service cloud.firestore {
       return data.keys().hasAll(['labId'])
         && data.keys().hasOnly([
           'ldl', 'hdl', 'creatinine', 'egfr', 'potassium', 'hba1c', 'troponin',
-          'triglycerides', 'bnp', 'inr', 'notes', 'labName', 'technicianName',
+          'triglycerides', 'bnp', 'inr', 'hb', 'notes', 'labName', 'technicianName',
           'labCode', 'labId', 'attachment', 'updatedAt', 'timestamp'
         ])
         && isNonEmptyStr(data.labId, 128)
@@ -423,12 +431,20 @@ service cloud.firestore {
         && (!('triglycerides' in data) || isStr(data.triglycerides, 64))
         && (!('bnp' in data) || isStr(data.bnp, 64))
         && (!('inr' in data) || isStr(data.inr, 64))
+        && (!('hb' in data) || isStr(data.hb, 64))
         && (!('notes' in data) || isStr(data.notes, 1000))
         && (!('labName' in data) || isStr(data.labName, 200))
         && (!('technicianName' in data) || isStr(data.technicianName, 200))
         && (!('labCode' in data) || isStr(data.labCode, 64))
-        && (!('attachment' in data) || data.attachment == null || isStr(data.attachment, 500000))
-        && (!('updatedAt' in data) || isStr(data.updatedAt, 64));
+        && (!('attachment' in data) || data.attachment == null || isStr(data.attachment, 850000) || (
+          data.attachment is map
+          && data.attachment.keys().hasOnly(['name', 'url', 'size'])
+          && (!('name' in data.attachment) || isStr(data.attachment.name, 255))
+          && (!('url' in data.attachment) || isStr(data.attachment.url, 850000))
+          && (!('size' in data.attachment) || isStr(data.attachment.size, 64))
+        ))
+        && (!('updatedAt' in data) || isStr(data.updatedAt, 64))
+        && (!('timestamp' in data) || isStr(data.timestamp, 64) || data.timestamp is timestamp);
     }
 
     function isValidPatientNotification(data) {
@@ -445,18 +461,39 @@ service cloud.firestore {
       return data.keys().hasAll(['createdAt'])
         && data.keys().hasOnly([
           'reportType', 'type', 'title', 'findings', 'conclusion', 'ef', 'summary',
-          'doctorName', 'createdAt', 'date'
+          'doctorName', 'createdAt', 'date', 'patientName', 'indication', 'lvedd',
+          'lvesd', 'ivs', 'pw', 'laDiameter', 'tapse', 'pasp', 'mitralValve',
+          'aorticValve', 'tricuspidValve', 'pericardium', 'wallMotion',
+          'ecgRhythm', 'ecgConduction', 'ecgIschemia', 'recommendations'
         ])
         && isNonEmptyStr(data.createdAt, 64)
         && (!('reportType' in data) || isStr(data.reportType, 120))
         && (!('type' in data) || isStr(data.type, 120))
         && (!('title' in data) || isStr(data.title, 200))
+        && (!('patientName' in data) || isStr(data.patientName, 200))
+        && (!('indication' in data) || isStr(data.indication, 500))
         && (!('findings' in data) || isStr(data.findings, 4000))
         && (!('conclusion' in data) || isStr(data.conclusion, 2000))
+        && (!('recommendations' in data) || isStr(data.recommendations, 2000))
         && (!('summary' in data) || isStr(data.summary, 4000))
         && (!('doctorName' in data) || isStr(data.doctorName, 200))
         && (!('date' in data) || isStr(data.date, 64))
-        && (!('ef' in data) || (data.ef is number || isStr(data.ef, 32)));
+        && (!('ef' in data) || (data.ef is number || isStr(data.ef, 32)))
+        && (!('lvedd' in data) || (data.lvedd is number || isStr(data.lvedd, 32)))
+        && (!('lvesd' in data) || (data.lvesd is number || isStr(data.lvesd, 32)))
+        && (!('ivs' in data) || (data.ivs is number || isStr(data.ivs, 32)))
+        && (!('pw' in data) || (data.pw is number || isStr(data.pw, 32)))
+        && (!('laDiameter' in data) || (data.laDiameter is number || isStr(data.laDiameter, 32)))
+        && (!('tapse' in data) || (data.tapse is number || isStr(data.tapse, 32)))
+        && (!('pasp' in data) || (data.pasp is number || isStr(data.pasp, 32)))
+        && (!('mitralValve' in data) || isStr(data.mitralValve, 500))
+        && (!('aorticValve' in data) || isStr(data.aorticValve, 500))
+        && (!('tricuspidValve' in data) || isStr(data.tricuspidValve, 500))
+        && (!('pericardium' in data) || isStr(data.pericardium, 500))
+        && (!('wallMotion' in data) || isStr(data.wallMotion, 500))
+        && (!('ecgRhythm' in data) || isStr(data.ecgRhythm, 500))
+        && (!('ecgConduction' in data) || isStr(data.ecgConduction, 500))
+        && (!('ecgIschemia' in data) || isStr(data.ecgIschemia, 500));
     }
 
     function isValidReferral(data) {
@@ -1055,6 +1092,14 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['staffUids', 'updatedAt'])
             && isValidStaffList(incoming().staffUids)
           )
+          || (
+            ('clinicCode' in existing())
+            && isLinkedLabForClinic(existing().clinicCode)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['labs', 'status', 'updatedAt'])
+            && (!('labs' in incoming()) || incoming().labs is map)
+            && (!('status' in incoming()) || isStr(incoming().status, 120))
+            && (!('updatedAt' in incoming()) || isStr(incoming().updatedAt, 64))
+          )
           ||
           (isValidPatient(incoming()) && (
           isAdmin()
@@ -1063,7 +1108,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'nameEn', 'phone', 'dob', 'age', 'gender', 'nationalId', 'address',
               'status', 'diagnosis', 'riskTier', 'targetBP', 'ef', 'allergies', 'smoker',
-              'clinicCode', 'staffUids', 'securityToken', 'accessToken', 'cardRevoked', 'cardRevokedAt', 'labs', 'updatedAt'
+              'clinicCode', 'staffUids', 'securityToken', 'accessToken', 'cardRevoked', 'cardRevokedAt', 'labs', 'doctorOrder', 'echo', 'updatedAt'
             ])
           )
           || (
@@ -1072,11 +1117,6 @@ service cloud.firestore {
               'name', 'nameEn', 'phone', 'dob', 'age', 'gender', 'nationalId', 'address',
               'securityToken', 'accessToken', 'cardRevoked', 'updatedAt'
             ])
-          )
-          || (
-            ('clinicCode' in existing())
-            && isLinkedLabForClinic(existing().clinicCode)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['labs', 'status', 'updatedAt'])
           )
           ))
         );
@@ -1438,7 +1478,7 @@ service cloud.firestore {
 
     // --- SYSTEM CONFIG (Governance & Demo Purge Flags) ---
     match /system_config/{configId} {
-      allow get: if isValidId(configId) && (isAdmin() || configId == 'ai_governance' || configId == 'seed_flags');
+      allow get: if isValidId(configId) && (isAdmin() || configId == 'ai_governance' || configId == 'seed_flags' || configId == 'ai_knowledge_settings');
       allow list: if isAdmin();
       allow create, update: if isValidId(configId) && isAdmin() && isValidSystemConfig(incoming());
       allow delete: if isValidId(configId) && isAdmin();

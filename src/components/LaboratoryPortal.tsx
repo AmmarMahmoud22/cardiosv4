@@ -4,6 +4,7 @@ import { db } from '../lib/firebase';
 import { PWAInstallButton } from './PWAInstallButton';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { PaginationControls } from './PaginationControls';
+import { describeWriteError } from '../lib/writeDiagnostics';
 import {
   FlaskConical,
   Search,
@@ -335,33 +336,24 @@ export default function LaboratoryPortal({
     }
   };
 
+  // Safety fix: ALWAYS start the new lab entry form empty when switching patients
+  // so technicians can never accidentally approve stale previous values as new results.
   useEffect(() => {
-    if (selectedPatientId && patients.length > 0) {
-      const p = patients.find((pt) => pt.id === selectedPatientId);
-      if (p && p.labs) {
-        setLdl(p.labs.ldl ? String(p.labs.ldl).replace(' mg/dL', '') : '');
-        setHdl(p.labs.hdl ? String(p.labs.hdl).replace(' mg/dL', '') : '');
-        setCreatinine(p.labs.creatinine ? String(p.labs.creatinine).replace(' mg/dL', '') : '');
-        setEgfr(p.labs.egfr ? String(p.labs.egfr).replace(' mL/min', '') : '');
-        setPotassium(p.labs.potassium ? String(p.labs.potassium).replace(' mmol/L', '') : '');
-        setHba1c(p.labs.hba1c ? String(p.labs.hba1c).replace('%', '') : '');
-        setTroponin(p.labs.troponin || '');
-        setBnp(p.labs.bnp || '');
-        setHb(p.labs.hb ? String(p.labs.hb).replace(' g/dL', '') : '');
-      } else {
-        setLdl('');
-        setHdl('');
-        setCreatinine('');
-        setEgfr('');
-        setPotassium('');
-        setHba1c('');
-        setTroponin('');
-        setBnp('');
-        setHb('');
-      }
+    setLdl('');
+    setHdl('');
+    setCreatinine('');
+    setEgfr('');
+    setPotassium('');
+    setHba1c('');
+    setTroponin('');
+    setBnp('');
+    setHb('');
+    setLabNotes('');
+    setAttachmentFile(null);
+    if (selectedPatientId) {
       loadLabHistory(selectedPatientId);
     }
-  }, [selectedPatientId, patients]);
+  }, [selectedPatientId]);
 
   const loadPatients = async () => {
     setLoading(true);
@@ -449,47 +441,65 @@ export default function LaboratoryPortal({
     e.preventDefault();
     if (!selectedPatientId) return;
 
+    const hasAnyValue = Boolean(
+      ldl.trim() ||
+      hdl.trim() ||
+      creatinine.trim() ||
+      egfr.trim() ||
+      potassium.trim() ||
+      hba1c.trim() ||
+      troponin.trim() ||
+      bnp.trim() ||
+      hb.trim() ||
+      attachmentFile
+    );
+    if (!hasAnyValue) {
+      setErrorMessage('يرجى إدخال نتيجة تحليل واحدة على الأقل (أو إرفاق ملف التقرير) قبل الاعتماد.');
+      return;
+    }
+
     setSaving(true);
     setSuccessMessage('');
     setErrorMessage('');
     setNotificationSentMessage('');
 
+    const nowIso = new Date().toISOString();
     const formattedLabs = {
-      ldl: `${ldl} mg/dL`,
-      hdl: `${hdl} mg/dL`,
-      creatinine: `${creatinine} mg/dL`,
-      egfr: `${egfr} mL/min`,
-      potassium: `${potassium} mmol/L`,
-      hba1c: `${hba1c}%`,
-      troponin: troponin,
-      bnp: bnp,
-      hb: `${hb} g/dL`,
-      labNotes: labNotes,
+      ldl: ldl.trim() ? `${ldl.trim()} mg/dL` : '',
+      hdl: hdl.trim() ? `${hdl.trim()} mg/dL` : '',
+      creatinine: creatinine.trim() ? `${creatinine.trim()} mg/dL` : '',
+      egfr: egfr.trim() ? `${egfr.trim()} mL/min` : '',
+      potassium: potassium.trim() ? `${potassium.trim()} mmol/L` : '',
+      hba1c: hba1c.trim() ? `${hba1c.trim()}%` : '',
+      troponin: troponin.trim(),
+      bnp: bnp.trim(),
+      hb: hb.trim() ? `${hb.trim()} g/dL` : '',
+      labNotes: labNotes.trim(),
       technician: technicianName,
       labName: labName,
       labCode: labCode,
       labId: labId,
       attachment: attachmentFile || null,
-      updatedAt: new Date().toISOString()
+      updatedAt: nowIso
     };
 
     const isUrgent =
-      parseFloat(ldl) > 130 ||
-      parseFloat(creatinine) > 1.4 ||
+      (ldl.trim() !== '' && parseFloat(ldl) > 130) ||
+      (creatinine.trim() !== '' && parseFloat(creatinine) > 1.4) ||
       troponin.includes('موجب') ||
-      parseFloat(egfr) < 60;
+      (egfr.trim() !== '' && parseFloat(egfr) < 60) ||
+      (potassium.trim() !== '' && (parseFloat(potassium) > 5.2 || parseFloat(potassium) < 3.3));
 
     try {
       // 1. Update patient record labs object in Firestore
       const patientRef = doc(db, 'patients', selectedPatientId);
       await updateDoc(patientRef, {
         labs: formattedLabs,
-        status: isUrgent ? 'يحتاج مراجعة (Requires Review)' : 'مستقر (Stable Control)'
+        status: isUrgent ? 'يحتاج مراجعة (Requires Review)' : 'مستقر (Stable Control)',
+        updatedAt: nowIso
       });
 
       // 2. Add history entry to lab_results subcollection.
-      // Keys must match the firestore.rules isValidLabResult schema exactly
-      // (notes / technicianName; no hb or labNotes keys) or the write is denied.
       try {
         await addDoc(collection(db, `patients/${selectedPatientId}/lab_results`), {
           ldl: formattedLabs.ldl,
@@ -500,7 +510,8 @@ export default function LaboratoryPortal({
           hba1c: formattedLabs.hba1c,
           troponin: formattedLabs.troponin,
           bnp: formattedLabs.bnp,
-          notes: labNotes,
+          hb: formattedLabs.hb,
+          notes: labNotes.trim(),
           labName: formattedLabs.labName,
           technicianName: technicianName,
           labCode: formattedLabs.labCode,
@@ -517,11 +528,21 @@ export default function LaboratoryPortal({
       const selectedPatientObj = patients.find((p) => p.id === selectedPatientId);
       const patientName = selectedPatientObj?.name || 'مريض رقم ' + selectedPatientId;
 
+      const summaryParts = [
+        formattedLabs.ldl ? `LDL: ${formattedLabs.ldl}` : '',
+        formattedLabs.creatinine ? `Creatinine: ${formattedLabs.creatinine}` : '',
+        formattedLabs.egfr ? `eGFR: ${formattedLabs.egfr}` : '',
+        formattedLabs.potassium ? `K+: ${formattedLabs.potassium}` : '',
+        formattedLabs.hba1c ? `HbA1c: ${formattedLabs.hba1c}` : '',
+        formattedLabs.troponin ? `Troponin: ${formattedLabs.troponin}` : '',
+        formattedLabs.hb ? `Hb: ${formattedLabs.hb}` : ''
+      ].filter(Boolean);
+
       const newNotifPayload: LabNotification = {
         title: `نتائج تحاليل مخبرية معتمدة: ${patientName}`,
-        message: `تم رفع واعتماد النتائج بواسطة ${labName} (${technicianName}). (LDL: ${ldl} mg/dL, Creatinine: ${creatinine} mg/dL, eGFR: ${egfr} mL/min, HbA1c: ${hba1c}%). ${
-          labNotes ? 'ملاحظات المعمل: ' + labNotes : ''
-        }`,
+        message: `تم رفع واعتماد النتائج بواسطة ${labName} (${technicianName}). ${summaryParts.length > 0 ? `(${summaryParts.join('، ')}).` : ''} ${
+          labNotes.trim() ? 'ملاحظات المعمل: ' + labNotes.trim() : ''
+        }`.trim(),
         patientId: selectedPatientId,
         patientName: patientName,
         doctorId: selectedPatientObj?.doctorId || '',
@@ -573,6 +594,19 @@ export default function LaboratoryPortal({
         prev.map((p) => (p.id === selectedPatientId ? { ...p, labs: formattedLabs } : p))
       );
 
+      // Clear inputs after saving so stale values cannot be re-submitted accidentally
+      setLdl('');
+      setHdl('');
+      setCreatinine('');
+      setEgfr('');
+      setPotassium('');
+      setHba1c('');
+      setTroponin('');
+      setBnp('');
+      setHb('');
+      setLabNotes('');
+      setAttachmentFile(null);
+
       // Refresh lab history and notifications log locally
       loadLabHistory(selectedPatientId);
       setNotificationsLog((prev) => [newNotifPayload, ...prev]);
@@ -583,11 +617,16 @@ export default function LaboratoryPortal({
       setTimeout(() => {
         setSuccessMessage('');
         setNotificationSentMessage('');
-      }, 5000);
+      }, 6000);
     } catch (err) {
       console.error('Error saving lab results:', err);
-      setErrorMessage('حدث خطأ أثناء حفظ التحاليل. يرجى التحقق من الاتصال والمحاولة مرة أخرى.');
-      setTimeout(() => setErrorMessage(''), 5000);
+      const detail = await describeWriteError(err, selectedPatientId).catch(() => '');
+      setErrorMessage(
+        detail
+          ? `حدث خطأ أثناء حفظ التحاليل. (${detail})`
+          : 'حدث خطأ أثناء حفظ التحاليل. يرجى التحقق من صلاحيات الربط وحجم المرفق والمحاولة مرة أخرى.'
+      );
+      setTimeout(() => setErrorMessage(''), 8000);
     } finally {
       setSaving(false);
     }
@@ -1500,6 +1539,33 @@ export default function LaboratoryPortal({
 
                   {/* Form Inputs */}
                   <form onSubmit={handleSaveLabResults} className="p-6 space-y-6">
+                    {/* Safety banner: show previous saved labs as read-only reference only */}
+                    {selectedPatient?.labs && (
+                      <div className="bg-amber-50/90 border border-amber-200 rounded-2xl p-4 text-xs text-amber-950 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold flex items-center gap-1.5">
+                            <Info size={15} className="text-amber-600 shrink-0" />
+                            آخر نتائج سابقة مسجلة (للمرجعية فقط — الحقول بالأسفل فارغة لإدخال القيم الجديدة)
+                          </span>
+                          {selectedPatient.labs.updatedAt && (
+                            <span className="text-[10px] font-mono text-amber-700 bg-white/80 px-2 py-0.5 rounded-lg border border-amber-200">
+                              {new Date(selectedPatient.labs.updatedAt).toLocaleDateString('ar-EG')}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-2 text-[11px] font-mono text-slate-700">
+                          {selectedPatient.labs.ldl && <span className="bg-white px-2 py-0.5 rounded border border-amber-100">LDL: {selectedPatient.labs.ldl}</span>}
+                          {selectedPatient.labs.hdl && <span className="bg-white px-2 py-0.5 rounded border border-amber-100">HDL: {selectedPatient.labs.hdl}</span>}
+                          {selectedPatient.labs.creatinine && <span className="bg-white px-2 py-0.5 rounded border border-amber-100">Cr: {selectedPatient.labs.creatinine}</span>}
+                          {selectedPatient.labs.egfr && <span className="bg-white px-2 py-0.5 rounded border border-amber-100">eGFR: {selectedPatient.labs.egfr}</span>}
+                          {selectedPatient.labs.potassium && <span className="bg-white px-2 py-0.5 rounded border border-amber-100">K+: {selectedPatient.labs.potassium}</span>}
+                          {selectedPatient.labs.hba1c && <span className="bg-white px-2 py-0.5 rounded border border-amber-100">HbA1c: {selectedPatient.labs.hba1c}</span>}
+                          {selectedPatient.labs.troponin && <span className="bg-white px-2 py-0.5 rounded border border-amber-100">Troponin: {selectedPatient.labs.troponin}</span>}
+                          {selectedPatient.labs.hb && <span className="bg-white px-2 py-0.5 rounded border border-amber-100">Hb: {selectedPatient.labs.hb}</span>}
+                        </div>
+                      </div>
+                    )}
+
                     {/* Category 1: Lipid Profile */}
                     <div>
                       <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-3 flex items-center gap-2 border-b border-slate-100 pb-2">
@@ -1518,8 +1584,7 @@ export default function LaboratoryPortal({
                             step="0.1"
                             value={ldl}
                             onChange={(e) => setLdl(e.target.value)}
-                            placeholder="mg/dL"
-                            required
+                            placeholder="أدخل النتيجة الجديدة (mg/dL)"
                             className="w-full text-base font-mono font-bold p-2.5 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 focus:outline-none"
                           />
                           <span className="text-[10px] text-slate-500 mt-1 block">
@@ -1537,8 +1602,7 @@ export default function LaboratoryPortal({
                             step="0.1"
                             value={hdl}
                             onChange={(e) => setHdl(e.target.value)}
-                            placeholder="mg/dL"
-                            required
+                            placeholder="أدخل النتيجة الجديدة (mg/dL)"
                             className="w-full text-base font-mono font-bold p-2.5 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 focus:outline-none"
                           />
                           <span className="text-[10px] text-slate-500 mt-1 block">
@@ -1566,7 +1630,6 @@ export default function LaboratoryPortal({
                             value={creatinine}
                             onChange={(e) => setCreatinine(e.target.value)}
                             placeholder="mg/dL"
-                            required
                             className="w-full text-base font-mono font-bold p-2.5 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 focus:outline-none"
                           />
                           <span className="text-[10px] text-slate-500 mt-1 block">mg/dL (الطبيعي 0.7 - 1.2)</span>
@@ -1581,7 +1644,6 @@ export default function LaboratoryPortal({
                             value={egfr}
                             onChange={(e) => setEgfr(e.target.value)}
                             placeholder="mL/min"
-                            required
                             className="w-full text-base font-mono font-bold p-2.5 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 focus:outline-none"
                           />
                           <span className="text-[10px] text-slate-500 mt-1 block">mL/min (&gt; 60 طبيعي)</span>
@@ -1597,7 +1659,6 @@ export default function LaboratoryPortal({
                             value={potassium}
                             onChange={(e) => setPotassium(e.target.value)}
                             placeholder="mmol/L"
-                            required
                             className="w-full text-base font-mono font-bold p-2.5 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 focus:outline-none"
                           />
                           <span className="text-[10px] text-slate-500 mt-1 block">mmol/L (3.5 - 5.0)</span>
@@ -1623,7 +1684,6 @@ export default function LaboratoryPortal({
                             value={hba1c}
                             onChange={(e) => setHba1c(e.target.value)}
                             placeholder="%"
-                            required
                             className="w-full text-base font-mono font-bold p-2.5 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 focus:outline-none"
                           />
                           <span className="text-[10px] text-slate-500 mt-1 block">% (الهدف &lt; 7.0%)</span>
@@ -1638,7 +1698,6 @@ export default function LaboratoryPortal({
                             value={troponin}
                             onChange={(e) => setTroponin(e.target.value)}
                             placeholder="ng/mL أو سالب/موجب"
-                            required
                             className="w-full text-xs font-bold p-2.5 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 focus:outline-none"
                           />
                           <span className="text-[10px] text-slate-500 mt-1 block">نتيجة إنزيم جلطة القلب</span>
@@ -1654,7 +1713,6 @@ export default function LaboratoryPortal({
                             value={hb}
                             onChange={(e) => setHb(e.target.value)}
                             placeholder="g/dL"
-                            required
                             className="w-full text-base font-mono font-bold p-2.5 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 focus:outline-none"
                           />
                           <span className="text-[10px] text-slate-500 mt-1 block">g/dL (صورة الدم الكاملة)</span>
@@ -1713,6 +1771,12 @@ export default function LaboratoryPortal({
                                 onChange={(e) => {
                                   const file = e.target.files?.[0];
                                   if (file) {
+                                    if (file.size > 600 * 1024) {
+                                      setErrorMessage(`حجم الملف (${(file.size / 1024).toFixed(0)} KB) كبير جداً للحفظ المباشر. يرجى ضغط الملف ليصبح أقل من 600 KB.`);
+                                      e.target.value = '';
+                                      return;
+                                    }
+                                    setErrorMessage('');
                                     const reader = new FileReader();
                                     reader.onload = (event) => {
                                       setAttachmentFile({

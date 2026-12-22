@@ -5,7 +5,7 @@ import { db, auth } from '../lib/firebase';
 import { Appointment } from '../types/appointment';
 import { StaffRole } from '../types/clinic';
 import { format, addDays, startOfWeek } from 'date-fns';
-import { Share2, Calendar as CalendarIcon, Plus, Settings, Printer, Trash2 } from 'lucide-react';
+import { Share2, Calendar as CalendarIcon, Plus, Settings, Printer, Trash2, CheckCircle2 } from 'lucide-react';
 import AppointmentBookingModal from './AppointmentBookingModal';
 import ClinicScheduleModal from './ClinicScheduleModal';
 import ClinicBookingPosterModal from './ClinicBookingPosterModal';
@@ -28,6 +28,7 @@ export default function CalendarView({
   const [showModal, setShowModal] = useState(false);
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [showPosterModal, setShowPosterModal] = useState(false);
+  const [bookingToast, setBookingToast] = useState('');
 
   const startDate = startOfWeek(new Date(), { weekStartsOn: 6 }); // Saturday start for Arabic calendar
 
@@ -109,10 +110,21 @@ export default function CalendarView({
         </div>
       </div>
 
+      {bookingToast && (
+        <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl text-xs font-bold flex items-center gap-2">
+          <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+          <span>{bookingToast}</span>
+        </div>
+      )}
+
       {/* Modals */}
       {showModal && (
         <AppointmentBookingModal
           onClose={() => setShowModal(false)}
+          onBooked={(msg) => {
+            setBookingToast(msg);
+            setTimeout(() => setBookingToast(''), 5000);
+          }}
           doctorId={doctorId}
           clinicCode={clinicCode}
           staffUids={staffUids}

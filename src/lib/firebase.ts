@@ -13,6 +13,8 @@ import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
   updateProfile,
+  sendPasswordResetEmail,
+  ActionCodeSettings,
   signOut
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -74,6 +76,45 @@ export async function createSecondaryAuthUser(
   } finally {
     await signOut(secondaryAuth).catch(() => {});
   }
+}
+
+export async function sendCardiosPasswordResetEmail(
+  email: string,
+  returnTarget: 'admin' | 'doctor' | 'lab' | 'landing' = 'landing'
+): Promise<void> {
+  const cleanEmail = email.trim();
+  auth.languageCode = 'ar';
+
+  const querySuffix =
+    returnTarget === 'admin'
+      ? '?admin=true'
+      : returnTarget === 'lab'
+      ? '?lab=true'
+      : returnTarget === 'doctor'
+      ? '?dashboard=true'
+      : '';
+
+  const continueUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/${querySuffix}` : '';
+
+  if (continueUrl) {
+    const actionCodeSettings: ActionCodeSettings = {
+      url: continueUrl,
+      handleCodeInApp: false
+    };
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail, actionCodeSettings);
+      return;
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (code !== 'auth/unauthorized-continue-uri' && code !== 'auth/invalid-continue-uri') {
+        throw err;
+      }
+      // Fall back cleanly if the current preview domain is not yet in Firebase Authorized Domains
+    }
+  }
+
+  await sendPasswordResetEmail(auth, cleanEmail);
 }
 
 export async function syncPendingOfflineWrites(): Promise<void> {

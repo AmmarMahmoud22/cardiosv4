@@ -11,11 +11,16 @@ import {
   onAuthStateChanged,
   signInWithPopup,
   signInWithEmailAndPassword,
-  sendPasswordResetEmail,
   signOut,
   User as FirebaseUser
 } from 'firebase/auth';
-import { auth, db, googleProvider, BOOTSTRAP_ADMIN_EMAIL } from '../lib/firebase';
+import {
+  auth,
+  db,
+  googleProvider,
+  BOOTSTRAP_ADMIN_EMAIL,
+  sendCardiosPasswordResetEmail
+} from '../lib/firebase';
 import { Plan, DoctorWithSubscription, LabWithStats } from '../types/subscription';
 import { SEED_PLANS } from '../lib/seed';
 import {
@@ -212,7 +217,8 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
   // Success Notification Toast
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [confirmResetQuotas, setConfirmResetQuotas] = useState<boolean>(false);
-  const [confirmPurgeOthers, setConfirmPurgeOthers] = useState<boolean>(false);
+  const [purgeModalOpen, setPurgeModalOpen] = useState<boolean>(false);
+  const [purgeConfirmText, setPurgeConfirmText] = useState<string>('');
   const [purgingOthers, setPurgingOthers] = useState<boolean>(false);
 
   const showToast = (msg: string) => {
@@ -354,7 +360,7 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
     }
     setAuthLoading(true);
     try {
-      await sendPasswordResetEmail(auth, BOOTSTRAP_ADMIN_EMAIL);
+      await sendCardiosPasswordResetEmail(BOOTSTRAP_ADMIN_EMAIL, 'admin');
       setAdminEmail(BOOTSTRAP_ADMIN_EMAIL);
       setAuthResetMessage(
         isRTL
@@ -1244,47 +1250,17 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
             <button
               type="button"
               disabled={purgingOthers}
-              onClick={async () => {
-                if (!confirmPurgeOthers) {
-                  setConfirmPurgeOthers(true);
-                  setTimeout(() => setConfirmPurgeOthers(false), 5000);
-                  return;
-                }
-                const typed = window.prompt(
-                  isRTL
-                    ? 'سيتم حذف كل المرضى والأطباء والمعامل والرسائل نهائياً. اكتب DELETE للتأكيد:'
-                    : 'This permanently deletes all patients, doctors, labs and messages. Type DELETE to confirm:'
-                );
-                if (typed !== 'DELETE') {
-                  setConfirmPurgeOthers(false);
-                  return;
-                }
-                setPurgingOthers(true);
-                try {
-                  const res = await purgeAllNonPrimaryAccounts(adminUser?.uid, true);
-                  showToast(
-                    isRTL
-                      ? `تم حذف جميع الحسابات الأخرى (${res.deletedCount}) والإبقاء على المشرف الأساسي (${BOOTSTRAP_ADMIN_EMAIL}) فقط.`
-                      : `Purged ${res.deletedCount} other accounts; only ${BOOTSTRAP_ADMIN_EMAIL} remains.`
-                  );
-                } finally {
-                  setConfirmPurgeOthers(false);
-                  setPurgingOthers(false);
-                }
+              onClick={() => {
+                setPurgeConfirmText('');
+                setPurgeModalOpen(true);
               }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border cursor-pointer ${
-                confirmPurgeOthers
-                  ? 'bg-rose-600 text-white border-rose-700'
-                  : 'bg-white hover:bg-rose-50 text-rose-700 border-rose-200'
-              }`}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border cursor-pointer bg-white hover:bg-rose-50 text-rose-700 border-rose-200 disabled:opacity-60"
             >
               <Trash2 size={13} />
               <span>
                 {purgingOthers
                   ? (isRTL ? 'جاري المسح...' : 'Purging...')
-                  : confirmPurgeOthers
-                    ? (isRTL ? 'تأكيد مسح كل الحسابات الأخرى؟' : 'Confirm Purge All?')
-                    : (isRTL ? 'مسح كافة الحسابات الأخرى' : 'Purge Other Accounts')}
+                  : (isRTL ? 'مسح كافة الحسابات الأخرى' : 'Purge Other Accounts')}
               </span>
             </button>
           </div>
@@ -2287,6 +2263,117 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
                 className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
               >
                 تأكيد الحذف النهائي
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL: PURGE ALL OTHER ACCOUNTS CONFIRMATION ================= */}
+      {purgeModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-md flex items-center justify-center p-4"
+          dir={direction}
+          onClick={() => {
+            if (!purgingOthers) {
+              setPurgeModalOpen(false);
+              setPurgeConfirmText('');
+            }
+          }}
+        >
+          <div
+            className="bg-white/95 backdrop-blur-2xl border border-rose-300 rounded-3xl p-6 max-w-md w-full space-y-4 shadow-[0_24px_64px_rgba(15,23,42,0.22)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 text-rose-600">
+              <div className="w-11 h-11 rounded-2xl bg-rose-100 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-slate-900">
+                  {isRTL ? 'تأكيد مسح كافة الحسابات الأخرى' : 'Confirm Purge Other Accounts'}
+                </h3>
+                <p className="text-[11px] font-bold text-rose-600">
+                  {isRTL ? 'إجراء خطير ولا يمكن التراجع عنه' : 'Irreversible destructive action'}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3.5 text-xs text-rose-900 leading-relaxed space-y-1.5">
+              <p>
+                {isRTL
+                  ? 'سيتم حذف جميع حسابات المرضى والأطباء والمعامل والرسائل نهائياً من قاعدة البيانات.'
+                  : 'All patients, doctors, labs, and messages will be permanently deleted from the database.'}
+              </p>
+              <p className="font-bold">
+                {isRTL
+                  ? `سيبقى فقط حساب المشرف الأساسي: ${BOOTSTRAP_ADMIN_EMAIL}`
+                  : `Only the primary admin account will remain: ${BOOTSTRAP_ADMIN_EMAIL}`}
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700">
+                {isRTL ? (
+                  <>اكتب <span className="font-mono text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200">DELETE</span> للتأكيد:</>
+                ) : (
+                  <>Type <span className="font-mono text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200">DELETE</span> to confirm:</>
+                )}
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                value={purgeConfirmText}
+                onChange={(e) => setPurgeConfirmText(e.target.value)}
+                placeholder="DELETE"
+                disabled={purgingOthers}
+                autoFocus
+                className="w-full bg-slate-50 border border-slate-300 focus:border-rose-500 rounded-xl px-3.5 py-2.5 text-sm font-mono text-slate-900 focus:bg-white focus:outline-none shadow-xs"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={purgingOthers}
+                onClick={() => {
+                  setPurgeModalOpen(false);
+                  setPurgeConfirmText('');
+                }}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                {isRTL ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={purgingOthers || purgeConfirmText.trim() !== 'DELETE'}
+                onClick={async () => {
+                  if (purgeConfirmText.trim() !== 'DELETE') return;
+                  setPurgingOthers(true);
+                  try {
+                    const res = await purgeAllNonPrimaryAccounts(adminUser?.uid, true);
+                    showToast(
+                      isRTL
+                        ? `تم حذف جميع الحسابات الأخرى (${res.deletedCount}) والإبقاء على المشرف الأساسي (${BOOTSTRAP_ADMIN_EMAIL}) فقط.`
+                        : `Purged ${res.deletedCount} other accounts; only ${BOOTSTRAP_ADMIN_EMAIL} remains.`
+                    );
+                    setPurgeModalOpen(false);
+                    setPurgeConfirmText('');
+                  } catch (err: any) {
+                    showToast(
+                      isRTL
+                        ? `فشل حذف الحسابات: ${err?.message || 'حدث خطأ غير متوقع'}`
+                        : `Purge failed: ${err?.message || 'Unexpected error'}`
+                    );
+                  } finally {
+                    setPurgingOthers(false);
+                  }
+                }}
+                className="px-5 py-2 bg-rose-600 hover:bg-rose-700 disabled:bg-rose-300 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer transition-colors"
+              >
+                {purgingOthers
+                  ? (isRTL ? 'جاري المسح...' : 'Purging...')
+                  : (isRTL ? 'تأكيد المسح النهائي' : 'Confirm Purge All')}
               </button>
             </div>
           </div>

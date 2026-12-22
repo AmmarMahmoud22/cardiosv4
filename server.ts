@@ -701,31 +701,75 @@ ${sourcesContextBlock}
     console.warn('Chat error:', e?.message || e);
     if (strictKnowledge) {
       // Deterministic grounded extractive fallback if upstream LLM times out
+      const stopWords = new Set([
+        'في', 'من', 'عن', 'على', 'علي', 'إلى', 'الي', 'او', 'أو', 'ان', 'إن', 'هل', 'ما', 'هو', 'هي', 'كم', 'كيف', 'هذا', 'هذه', 'ذلك', 'مع', 'بين',
+        'the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'were', 'what', 'how', 'when', 'can', 'not',
+      ]);
       const qLower = String(message || '').toLowerCase();
-      const qWords = qLower.split(/\s+/).filter((w) => w.length >= 3);
-      const matched = validChunks.filter((c: any) => {
-        const txt = String(c.text || '').toLowerCase();
-        return qWords.some((w) => txt.includes(w));
-      });
-      if (matched.length === 0) {
+      const qWords = Array.from(
+        new Set(
+          qLower
+            .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+            .split(/\s+/)
+            .filter((w) => w.length >= 3 && !stopWords.has(w))
+        )
+      );
+
+      const isCleanChunk = (raw: string): boolean => {
+        const text = raw.trim();
+        if (text.length < 50) return false;
+        const readableRatio = (text.match(/[\p{L}\p{N}\s.,;:()/%+-]/gu) || []).length / text.length;
+        if (readableRatio < 0.85) return false;
+        const weirdGlyphs = (text.match(/[\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F]/g) || []).length;
+        if (weirdGlyphs > 0) return false;
+        if (/(table of contents|list of abbreviations|acknowledgements?|\.{5,})/i.test(text)) return false;
+        // Reject PDFs with garbled reversed/broken Arabic presentation characters mixed randomly
+        const arabicPresentation = (text.match(/[\uFB50-\uFDFF\uFE70-\uFEFF]/g) || []).length;
+        if (arabicPresentation > 3) return false;
+        return true;
+      };
+
+      const ranked = validChunks
+        .map((c: any) => {
+          const text = String(c.text || '');
+          if (!isCleanChunk(text)) return { chunk: c, matches: 0, exactEnglish: false };
+          const txt = text.toLowerCase();
+          let matches = 0;
+          let exactEnglish = false;
+          for (const w of qWords) {
+            if (txt.includes(w)) {
+              matches += 1;
+              if (/^[a-z0-9]{4,}$/.test(w)) exactEnglish = true;
+            }
+          }
+          return { chunk: c, matches, exactEnglish };
+        })
+        .filter((item: any) =>
+          qWords.length >= 2 ? item.matches >= 2 || item.exactEnglish : item.matches >= 1
+        )
+        .sort((a: any, b: any) => b.matches - a.matches);
+
+      if (ranked.length === 0) {
         return res.json({
           response: withSafety(
-            '⛔ **عذراً، لم أجد دليلاً في المصادر الطبية المرفوعة يجيب على هذا السؤال.**\n\nأنا مقيد حالياً بالإجابة فقط عن **أمراض القلب** ومن **المصادر المعتمدة المرفوعة في لوحة الأدمن** بالدليل ورقم الصفحة.'
+            'عذراً، تعذّر صياغة إجابة كاملة الآن بسبب ضغط مؤقت على خدمة الذكاء الاصطناعي، ولم يتوفر مقتطف نصي مطابق بدقة كافية من المراجع المرفوعة. يرجى إعادة المحاولة بعد لحظات.'
           ),
           citations: [],
-          refused: true,
+          refused: false,
         });
       }
-      const top = matched[0];
+
+      const top = ranked[0].chunk;
+      const snippet = String(top.text || '').replace(/\s+/g, ' ').trim().slice(0, 480);
       return res.json({
         response: withSafety(
-          `📄 **الدليل المباشر من المرجع (المصدر: ${top.sourceTitle} — صفحة ${top.pageNumber}):**\n\n"${String(top.text || '').slice(0, 500)}"`
+          `📄 **مقتطف مباشر من المرجع المعتمد (المصدر: ${top.sourceTitle} — صفحة ${top.pageNumber}):**\n\n"${snippet}${String(top.text || '').length > 480 ? '...' : ''}"\n\n_(ملاحظة: تعذر التلخيص الذكي مؤقتاً؛ يمكنك إعادة إرسال السؤال بعد لحظات للحصول على شرح سريري مرتب بالعربية.)_`
         ),
         citations: [
           {
             sourceTitle: top.sourceTitle,
             pageNumber: Number(top.pageNumber) || 1,
-            quote: String(top.text || '').slice(0, 240),
+            quote: snippet.slice(0, 240),
           },
         ],
         refused: false,

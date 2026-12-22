@@ -15,12 +15,14 @@ import {
   createUserWithEmailAndPassword,
   updateProfile,
   sendEmailVerification,
-  sendPasswordResetEmail,
   signInWithPopup,
-  signOut
+  signOut,
+  setPersistence,
+  browserLocalPersistence,
+  browserSessionPersistence
 } from 'firebase/auth';
 import { doc, setDoc, getDoc, collection, getDocs, query, where } from 'firebase/firestore';
-import { auth, db, googleProvider } from '../lib/firebase';
+import { auth, db, googleProvider, sendCardiosPasswordResetEmail } from '../lib/firebase';
 import { verifyPatientAccess } from '../lib/patientAuth';
 import { trackSignupAttempt } from '../lib/analytics';
 import { markSeedFlags, syncDoctorScheduleSummary } from '../lib/adminSync';
@@ -39,7 +41,8 @@ interface AuthModalProps {
     labCode?: string,
     technicianName?: string,
     staffRole?: StaffRole,
-    staffName?: string
+    staffName?: string,
+    rememberMe?: boolean
   ) => void;
   initialRole?: UserRole;
   initialMode?: 'login' | 'signup';
@@ -62,6 +65,7 @@ export default function AuthModal({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState<boolean>(true);
   const [partnerClinicCodeInput, setPartnerClinicCodeInput] = useState('');
 
   // Patient Quick Access fields
@@ -179,7 +183,8 @@ export default function AuthModal({
         undefined,
         undefined,
         'receptionist',
-        staffData.name
+        staffData.name,
+        rememberMe
       );
       onClose();
     }, 400);
@@ -235,6 +240,7 @@ export default function AuthModal({
         const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
         const userId = cred.user.uid;
         await updateProfile(cred.user, { displayName: resolvedName }).catch(() => {});
+        auth.languageCode = 'ar';
         await sendEmailVerification(cred.user).catch(() => {});
 
         if (selectedRole === 'doctor') {
@@ -386,6 +392,7 @@ export default function AuthModal({
         }
       } else {
         // Real Firebase Auth Login
+        await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence).catch(() => {});
         const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
         const credUid = cred.user.uid;
         resolvedName = cred.user.displayName || '';
@@ -445,7 +452,9 @@ export default function AuthModal({
             resolvedClinicCode,
             resolvedLabCode,
             resolvedTechnicianName,
-            selectedRole === 'doctor' ? 'doctor' : undefined
+            selectedRole === 'doctor' ? 'doctor' : undefined,
+            undefined,
+            rememberMe
           );
           onClose();
         }, 400);
@@ -479,7 +488,10 @@ export default function AuthModal({
     }
     setLoading(true);
     try {
-      await sendPasswordResetEmail(auth, cleanEmail);
+      await sendCardiosPasswordResetEmail(
+        cleanEmail,
+        selectedRole === 'lab' ? 'lab' : 'doctor'
+      );
       setSuccessMessage(`تم إرسال رابط إعادة تعيين كلمة المرور إلى ${cleanEmail}. يرجى فحص البريد الوارد أو Spam.`);
     } catch (err: any) {
       const code = err?.code || '';
@@ -499,6 +511,7 @@ export default function AuthModal({
     setError(null);
     setLoading(true);
     try {
+      await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence).catch(() => {});
       const cred = await signInWithPopup(auth, googleProvider);
       const userDisplayName = cred.user.displayName || 'مستخدم مسجل';
       const userEmail = (cred.user.email || '').toLowerCase();
@@ -530,7 +543,7 @@ export default function AuthModal({
 
           setSuccessMessage('تم تسجيل الدخول بحساب Google بنجاح!');
           setTimeout(() => {
-            onSuccess('lab', existingLab.id, existingLab.name, undefined, existingLab.labCode, existingLab.technicianName);
+            onSuccess('lab', existingLab.id, existingLab.name, undefined, existingLab.labCode, existingLab.technicianName, undefined, undefined, rememberMe);
             onClose();
           }, 400);
           return;
@@ -620,7 +633,7 @@ export default function AuthModal({
 
           setSuccessMessage('تم تسجيل الدخول بحساب Google بنجاح!');
           setTimeout(() => {
-            onSuccess('doctor', existingDoc.id, existingDoc.name, existingDoc.clinicCode, undefined, undefined, 'doctor');
+            onSuccess('doctor', existingDoc.id, existingDoc.name, existingDoc.clinicCode, undefined, undefined, 'doctor', undefined, rememberMe);
             onClose();
           }, 400);
           return;
@@ -1090,6 +1103,18 @@ export default function AuthModal({
                       </button>
                     </div>
                   </div>
+
+                  {mode === 'login' && (
+                    <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none pt-0.5">
+                      <input
+                        type="checkbox"
+                        checked={rememberMe}
+                        onChange={(e) => setRememberMe(e.target.checked)}
+                        className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+                      />
+                      <span className="font-medium">ابقني مسجل الدخول على هذا الجهاز</span>
+                    </label>
+                  )}
 
                   <button
                     type="submit"

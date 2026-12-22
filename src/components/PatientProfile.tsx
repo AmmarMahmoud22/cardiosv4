@@ -23,8 +23,10 @@ import {
   Info,
   Lock,
   ShieldAlert,
-  Calculator
+  Calculator,
+  FlaskConical
 } from 'lucide-react';
+import NewLabOrderModal from './NewLabOrderModal';
 import LabResultsModal from './LabResultsModal';
 import CardiologyReport from './CardiologyReport';
 import GeminiChat from './GeminiChat';
@@ -99,11 +101,15 @@ export default function PatientProfile({
 
   // Modals & triggers
   const [showLabModal, setShowLabModal] = useState(false);
+  const [showNewLabOrderModal, setShowNewLabOrderModal] = useState(false);
+  const [labOrderToast, setLabOrderToast] = useState('');
   const [showReferralModal, setShowReferralModal] = useState(false);
   const [showBillingModal, setShowBillingModal] = useState(false);
   const [showQRCard, setShowQRCard] = useState(false);
   const [showCalcModal, setShowCalcModal] = useState(false);
   const [aiTrigger, setAiTrigger] = useState(0);
+  const [aiAutoSend, setAiAutoSend] = useState<{ id: number; text: string } | null>(null);
+  const [quickMedFeedback, setQuickMedFeedback] = useState('');
 
   // Load Patient Document
   useEffect(() => {
@@ -177,9 +183,24 @@ export default function PatientProfile({
   };
 
   const selectPresetMed = (med: typeof COMMON_CARDIOLOGY_MEDS[0]) => {
-    setMedName(med.name);
-    setMedDosage(med.dose);
-    setMedInstructions(med.timing);
+    const alreadyAdded = medications.some(
+      (m) => m.name.toLowerCase() === med.name.toLowerCase() && m.dosage.toLowerCase() === med.dose.toLowerCase()
+    );
+    if (alreadyAdded) {
+      setQuickMedFeedback(`الدواء ${med.name} (${med.dose}) مضاف بالفعل في الروشتة.`);
+      setTimeout(() => setQuickMedFeedback(''), 2500);
+      return;
+    }
+    setMedications((prev) => [
+      ...prev,
+      {
+        name: med.name,
+        dosage: med.dose,
+        instructions: med.timing
+      }
+    ]);
+    setQuickMedFeedback(`تمت إضافة ${med.name} (${med.dose}) إلى الروشتة مباشرة.`);
+    setTimeout(() => setQuickMedFeedback(''), 2500);
   };
 
   const savePrescription = async () => {
@@ -275,6 +296,14 @@ export default function PatientProfile({
                   <Calculator size={16} className="text-blue-600" />
                   <span>{t('clinicalCalculators')}</span>
                 </button>
+
+                <button
+                  onClick={() => setShowNewLabOrderModal(true)}
+                  className="flex items-center gap-2 px-4 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-2xl shadow-sm text-xs font-bold transition-all active:scale-95 cursor-pointer"
+                >
+                  <FlaskConical size={16} />
+                  <span>طلب تحليل للمعمل</span>
+                </button>
               </>
             )}
 
@@ -349,8 +378,23 @@ export default function PatientProfile({
 
       {showLabModal && <LabResultsModal patientId={patientId} onClose={() => setShowLabModal(false)} />}
 
-      {/* Post-PCI Follow-up Protocol & EF% Tracking Card */}
-      <div className="bg-gradient-to-br from-indigo-900 via-blue-900 to-slate-900 rounded-3xl p-6 text-white shadow-lg space-y-4">
+      {labOrderToast && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl p-3.5 text-xs font-bold flex items-center gap-2 shadow-2xs">
+          <Check size={16} className="text-emerald-600 shrink-0" />
+          <span>{labOrderToast}</span>
+        </div>
+      )}
+
+      {/* Post-PCI Follow-up Protocol Card — shown ONLY when patient diagnosis/meds indicate PCI, Stent, CAD, ACS, MI, or DAPT */}
+      {(() => {
+        const diagLower = `${patient.diagnosis || ''} ${patient.status || ''}`.toLowerCase();
+        const hasPciDiagnosis = /pci|stent|قسطرة|دعام|تاجي|دعامات|cad|acs|stemi|nstemi|ischemic|جلطة/.test(diagLower);
+        const medNames = medications.map((m) => (m.name || '').toLowerCase());
+        const hasAspirin = medNames.some((n) => n.includes('aspirin'));
+        const hasP2Y12 = medNames.some((n) => /clopidogrel|plavix|clovas|ticagrelor|brilinta|prasugrel/.test(n));
+        if (!hasPciDiagnosis && !(hasAspirin && hasP2Y12)) return null;
+        return (
+          <div className="bg-gradient-to-br from-indigo-900 via-blue-900 to-slate-900 rounded-3xl p-6 text-white shadow-lg space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-white/10 flex items-center justify-center text-teal-400">
@@ -395,6 +439,8 @@ export default function PatientProfile({
           </div>
         </div>
       </div>
+        );
+      })()}
 
       {/* Main Grid: Vitals & Logging */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -571,10 +617,14 @@ export default function PatientProfile({
                 <button
                   onClick={() => {
                     if (isAiBlocked) return;
-                    setAiTrigger(prev => prev + 1);
+                    const medsList = medications.length > 0
+                      ? medications.map((m) => `${m.name} (${m.dosage})`).join('، ')
+                      : 'لا توجد أدوية مسجلة حالياً';
+                    const prompt = `افحص التفاعلات والتعارضات الدوائية المحتملة بين أدوية المريض الحالية (${medsList}) مع مراعاة التشخيص (${patient.diagnosis || 'أمراض قلب'}) ووظائف الكلى إن وجدت وفق المراجع المعتمدة.`;
+                    setAiAutoSend({ id: Date.now(), text: prompt });
                   }}
                   disabled={isAiBlocked}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-colors ${
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
                     isAiBlocked
                       ? 'bg-red-50 text-red-700 border-red-200 cursor-not-allowed opacity-75'
                       : 'bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-200'
@@ -654,13 +704,20 @@ export default function PatientProfile({
                   {COMMON_CARDIOLOGY_MEDS.map((med, idx) => (
                     <button
                       key={idx}
+                      type="button"
                       onClick={() => selectPresetMed(med)}
-                      className="px-2.5 py-1 bg-white hover:bg-blue-50 hover:border-blue-300 border border-slate-200 rounded-xl text-[11px] text-slate-700 font-medium transition-all cursor-pointer"
+                      className="px-2.5 py-1 bg-white hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-800 border border-slate-200 rounded-xl text-[11px] text-slate-700 font-medium transition-all cursor-pointer"
                     >
                       + {med.name}
                     </button>
                   ))}
                 </div>
+                {quickMedFeedback && (
+                  <p className="mt-2 text-[11px] font-bold text-emerald-700 flex items-center gap-1">
+                    <Check size={13} />
+                    <span>{quickMedFeedback}</span>
+                  </p>
+                )}
               </div>
 
               <div className="bg-slate-100/80 p-4 rounded-2xl mb-4 border border-slate-200">
@@ -696,11 +753,13 @@ export default function PatientProfile({
                     className="sm:col-span-3 p-2.5 text-xs bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500"
                   />
                   <button
+                    type="button"
                     onClick={addMedication}
-                    className="sm:col-span-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center cursor-pointer"
+                    className="sm:col-span-2 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-1 cursor-pointer"
                     title="إضافة للقائمة"
                   >
-                    <Plus size={18} />
+                    <Plus size={16} />
+                    <span>إضافة للروشتة</span>
                   </button>
                 </div>
               </div>
@@ -770,6 +829,7 @@ export default function PatientProfile({
             <CardiologyReport
               patientName={patient.name}
               patientId={patient.id || patientId}
+              initialEf={typeof patient.ef === 'number' && patient.ef > 0 ? patient.ef : undefined}
               doctorName={doctorName || patient.doctorName || ''}
               clinicName={clinicName || patient.clinicName || ''}
               specialty={specialty || patient.specialty || ''}
@@ -825,8 +885,30 @@ export default function PatientProfile({
             echo: patient.echo
           }}
           externalOpenTrigger={aiTrigger}
+          externalAutoSend={aiAutoSend}
           isAiBlocked={isAiBlocked}
           aiBlockedReason={aiBlockedReason}
+        />
+      )}
+
+      {showNewLabOrderModal && !isReceptionist && (
+        <NewLabOrderModal
+          doctorId={doctorId || patient.doctorId || ''}
+          doctorName={doctorName || patient.doctorName || ''}
+          clinicCode={patient.clinicCode || ''}
+          staffUids={staffUids.length > 0 ? staffUids : patient.staffUids || []}
+          preselectedPatient={{
+            id: patientId,
+            name: patient.name,
+            clinicCode: patient.clinicCode || '',
+            staffUids: staffUids.length > 0 ? staffUids : patient.staffUids || [],
+            doctorId: doctorId || patient.doctorId || ''
+          }}
+          onSuccess={(msg) => {
+            setLabOrderToast(msg);
+            setTimeout(() => setLabOrderToast(''), 5000);
+          }}
+          onClose={() => setShowNewLabOrderModal(false)}
         />
       )}
 

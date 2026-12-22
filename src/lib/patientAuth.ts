@@ -113,14 +113,25 @@ export async function verifyPatientAccess(
  */
 export function isDoctorAuthenticated(): boolean {
   if (typeof window === 'undefined') return false;
-  return sessionStorage.getItem(DOCTOR_SESSION_KEY) === 'true';
+  return (
+    sessionStorage.getItem(DOCTOR_SESSION_KEY) === 'true' ||
+    localStorage.getItem(DOCTOR_SESSION_KEY) === 'true'
+  );
 }
 
-export function setDoctorAuthenticated(auth: boolean) {
+export function setDoctorAuthenticated(isAuth: boolean, rememberMe = true) {
   if (typeof window === 'undefined') return;
-  if (auth) {
-    sessionStorage.setItem(DOCTOR_SESSION_KEY, 'true');
+  if (isAuth) {
+    if (rememberMe) {
+      localStorage.setItem(DOCTOR_SESSION_KEY, 'true');
+      sessionStorage.removeItem(DOCTOR_SESSION_KEY);
+    } else {
+      sessionStorage.setItem(DOCTOR_SESSION_KEY, 'true');
+      localStorage.removeItem(DOCTOR_SESSION_KEY);
+    }
   } else {
     sessionStorage.removeItem(DOCTOR_SESSION_KEY);
+    localStorage.removeItem(DOCTOR_SESSION_KEY);
   }
 }
+

@@ -66,23 +66,100 @@ export async function fetchEmbeddings(texts: string[]): Promise<number[][] | nul
 }
 
 /**
+ * Compact built-in Arabic → English cardiology glossary used alongside (or as fallback for)
+ * /api/ai/expand-query so drug interaction and BP target questions still retrieve guideline chunks.
+ */
+const CARDIOLOGY_GLOSSARY: Array<[RegExp, string]> = [
+  [/ضغط|الضغط|ارتفاع الضغط/i, 'blood pressure hypertension target mmhg systolic diastolic'],
+  [/هدف|مستهدف|المستهدف|المعدل/i, 'target goal threshold recommendation mmhg'],
+  [/تعارض|تداخل|تفاعلات|ممنوع|موانع/i, 'drug interaction contraindication caution avoid adverse'],
+  [/دواء|ادويه|أدوية|علاج|روشته|روشتة/i, 'drug medication therapy pharmacologic treatment'],
+  [/قصور|فشل|عضله|عضلة|كفاءه|كفاءة/i, 'heart failure HFrEF HFmrEF HFpEF LVEF ejection fraction'],
+  [/دهون|كوليسترول|ستاتين/i, 'lipid LDL cholesterol statin dyslipidemia'],
+  [/سيوله|سيولة|تجلط|اسبرين|أسبرين|كلوبيدوجريل|دعامه|دعامة|قسطره|قسطرة/i, 'anticoagulant antiplatelet DAPT aspirin clopidogrel PCI stent bleeding'],
+  [/سكري|سكر|تراكمي/i, 'diabetes mellitus HbA1c glycemic SGLT2'],
+  [/كلى|كلي|كرياتينين|بوتاسيوم/i, 'kidney renal eGFR creatinine potassium hyperkalemia'],
+  [/ذبذبه|ذبذبة|رفرفه|رفرفة|اضطراب|نبض/i, 'atrial fibrillation arrhythmia rate rhythm control'],
+  [/الم صدر|ألم صدر|ذبحه|ذبحة|جلطه|جلطة|شرايين|تاجي/i, 'chest pain angina ACS STEMI NSTEMI coronary artery disease'],
+  [/ايكو|إيكو|موجات/i, 'echocardiography echocardiogram LVEF'],
+  [/حامل|حمل/i, 'pregnancy pregnant teratogenic'],
+  [/جرعه|جرعة|الجرعة/i, 'dose dosing titration maximum']
+];
+
+function localExpandArabicCardiology(text: string): string {
+  const normalized = text
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه');
+  const hits: string[] = [];
+  for (const [pattern, english] of CARDIOLOGY_GLOSSARY) {
+    if (pattern.test(text) || pattern.test(normalized)) {
+      hits.push(english);
+    }
+  }
+  return hits.join(' ');
+}
+
+/**
  * For Arabic questions, ask the backend (Gemini) for an English translation plus keywords,
- * so retrieval can match English guideline text. Falls back to the original text on any failure.
+ * so retrieval can match English guideline text. Merges with local glossary fallback on failure.
  */
 async function expandQueryToEnglish(text: string): Promise<string> {
   if (!/[\u0600-\u06FF]/.test(text)) return '';
+  const localTerms = localExpandArabicCardiology(text);
   try {
     const res = await authedFetch('/api/ai/expand-query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text })
     });
-    if (!res.ok) return '';
+    if (!res.ok) return localTerms;
     const data = await res.json();
-    return typeof data.english === 'string' ? data.english : '';
+    const remote = typeof data.english === 'string' ? data.english.trim() : '';
+    return [remote, localTerms].filter(Boolean).join(' ').trim();
   } catch {
-    return '';
+    return localTerms;
   }
+}
+
+/**
+ * Detect table-of-contents, references, acknowledgements, cover pages, or garbled PDF extractions
+ * so they do not outrank real clinical guideline recommendation chunks.
+ */
+function getChunkQualityMultiplier(text: string): number {
+  const trimmed = (text || '').trim();
+  if (trimmed.length < 40) return 0.25;
+
+  const lower = trimmed.toLowerCase();
+  const isBoilerplate =
+    /(table of contents|list of abbreviations|list of figures|list of tables|acknowledgements?|references\s*\n|correspondence to|author contributions|funding|conflict of interest|copyright ©|all rights reserved|doi:\s*10\.)/i.test(lower);
+  const dotLeaders = (trimmed.match(/\.{4,}/g) || []).length;
+  const digitRatio = (trimmed.match(/\d/g) || []).length / trimmed.length;
+  const readableLetters = (trimmed.match(/[\p{L}\p{N}]/gu) || []).length / trimmed.length;
+  const weirdChars = (trimmed.match(/[\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F]/g) || []).length;
+
+  let multiplier = 1.0;
+  if (isBoilerplate || dotLeaders >= 3) multiplier *= 0.4;
+  if (readableLetters < 0.5 || weirdChars > 2) multiplier *= 0.3;
+  if (digitRatio > 0.35 && !/mmhg|mg\/dl|%|egfr|hba1c|class\s+[i1-3]/i.test(lower)) multiplier *= 0.6;
+  return multiplier;
+}
+
+function getClinicalRecommendationBoost(queryLower: string, chunkLower: string): number {
+  let boost = 0;
+  const wantsTarget = /target|goal|mmhg|threshold|ضغط|مستهدف|هدف/i.test(queryLower);
+  const wantsInteraction = /interact|contraindicat|avoid|caution|combine|تعارض|تداخل|ممنوع|موانع/i.test(queryLower);
+
+  if (wantsTarget && /(target|mmhg|<\s*\d{2,3}\s*\/\s*\d{2,3}|<\s*1[2-4]0|120[-–]129|130\/80|class\s+i\b|recommend)/i.test(chunkLower)) {
+    boost += 0.14;
+  }
+  if (wantsInteraction && /(interaction|contraindicat|avoid|should not|not recommended|caution|class\s+iii|adverse|bleeding|hyperkalemia|hypotension)/i.test(chunkLower)) {
+    boost += 0.14;
+  }
+  if (/(class\s+i|level\s+[abc]\b|recommended|should be considered)/i.test(chunkLower)) {
+    boost += 0.04;
+  }
+  return boost;
 }
 
 /**
@@ -597,11 +674,13 @@ export async function retrieveRelevantChunks(
     }
   }
 
+  const queryLower = searchText.toLowerCase();
   const queryTokens = tokenizeText(searchText);
   const chunkTokenSets = activeChunks.map((c) => new Set(tokenizeText(c.text || '')));
   const { idf, unseenIdf } = buildIdfIndex(chunkTokenSets);
 
   const scored: RetrievedChunk[] = activeChunks.map((chunk, chunkIdx) => {
+    const chunkText = chunk.text || '';
     const lexicalScore = computeLexicalScore(queryTokens, chunkTokenSets[chunkIdx], idf, unseenIdf);
     let semanticScore = 0;
 
@@ -609,26 +688,37 @@ export async function retrieveRelevantChunks(
       semanticScore = Math.max(0, cosineSimilarity(queryEmbedding, chunk.embedding));
     }
 
-    // Hybrid blend: semantic embeddings handle cross-lingual Arabic<->English queries seamlessly,
-    // while lexical boost prioritizes exact drug names, guideline acronyms, and numbers.
-    const finalScore =
+    // Hybrid blend balanced so exact drug names, BP targets, and interaction terms surface reliably,
+    // while penalizing TOC/references/corrupted PDF chunks and boosting recommendation paragraphs.
+    const baseScore =
       queryEmbedding && Array.isArray(chunk.embedding) && chunk.embedding.length > 0
-        ? semanticScore * 0.78 + lexicalScore * 0.22
+        ? semanticScore * 0.65 + lexicalScore * 0.35
         : lexicalScore;
+
+    const qualityMultiplier = getChunkQualityMultiplier(chunkText);
+    const clinicalBoost = lexicalScore > 0.05 ? getClinicalRecommendationBoost(queryLower, chunkText.toLowerCase()) : 0;
+    const finalScore = Math.max(0, Math.min(1, (baseScore + clinicalBoost) * qualityMultiplier));
 
     return {
       id: chunk.id,
       sourceId: chunk.sourceId,
       sourceTitle: chunk.sourceTitle,
       pageNumber: chunk.pageNumber,
-      text: chunk.text,
+      text: chunkText,
       score: Number(finalScore.toFixed(4))
     };
   });
 
   const hasAnyEmbeddings = Boolean(queryEmbedding);
-  const relevant = scored.filter((c) => c.score >= (hasAnyEmbeddings ? 0.34 : 0.08));
+  const threshold = hasAnyEmbeddings ? 0.28 : 0.06;
+  let relevant = scored.filter((c) => c.score >= threshold);
   relevant.sort((a, b) => b.score - a.score);
+
+  if (relevant.length === 0) {
+    relevant = scored
+      .filter((c) => c.score >= (hasAnyEmbeddings ? 0.2 : 0.04) && getChunkQualityMultiplier(c.text) >= 0.6)
+      .sort((a, b) => b.score - a.score);
+  }
 
   return {
     chunks: relevant.slice(0, topK),

@@ -87,6 +87,7 @@ export default function PrescriptionModal({
   const [saving, setSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [quickAddFeedback, setQuickAddFeedback] = useState('');
   const [showPrintModal, setShowPrintModal] = useState(false);
 
   useEffect(() => {
@@ -112,10 +113,17 @@ export default function PrescriptionModal({
   }, [doctorId]);
 
   const handleSelectDrugSuggestion = (drug: typeof CARDIOLOGY_DRUGS[0]) => {
-    setSearchDrug(drug.name);
-    setDosage(drug.dosage);
-    setInstructions(drug.instructions);
-    setDuration(drug.duration);
+    const exists = medications.some(
+      (m) => m.name.toLowerCase() === drug.name.toLowerCase() && m.dosage.toLowerCase() === drug.dosage.toLowerCase()
+    );
+    if (exists) {
+      setQuickAddFeedback(`الدواء ${drug.name} (${drug.dosage}) مضاف بالفعل.`);
+      setTimeout(() => setQuickAddFeedback(''), 2500);
+      return;
+    }
+    setMedications((prev) => [...prev, { ...drug }]);
+    setQuickAddFeedback(`تمت إضافة ${drug.name} (${drug.dosage}) مباشرة.`);
+    setTimeout(() => setQuickAddFeedback(''), 2500);
   };
 
   const handleAddMedication = () => {
@@ -243,6 +251,12 @@ ${doctorNotes}
 
         {/* Modal Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-gray-50/70 space-y-6">
+          {savedSuccess && (
+            <div className="p-3.5 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold rounded-xl flex items-center gap-2" dir="rtl">
+              <Check size={16} className="text-emerald-600 shrink-0" />
+              <span>تم حفظ الروشتة بنجاح في ملف المريض ({selectedPatient?.name})!</span>
+            </div>
+          )}
           {saveError && (
             <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold rounded-xl">
               {saveError}
@@ -322,17 +336,24 @@ ${doctorNotes}
 
             {/* Quick Suggestions Chips */}
             <div className="pt-1 flex flex-wrap gap-1.5 items-center">
-              <span className="text-[11px] text-gray-400 font-medium mr-1">Frequent:</span>
+              <span className="text-[11px] text-gray-400 font-medium mr-1">Frequent (اضغط للإضافة المباشرة):</span>
               {CARDIOLOGY_DRUGS.slice(0, 5).map((d, i) => (
                 <button
                   key={i}
+                  type="button"
                   onClick={() => handleSelectDrugSuggestion(d)}
-                  className="text-[11px] px-2 py-1 bg-gray-100 hover:bg-blue-50 hover:text-blue-700 rounded-md text-gray-600 border border-gray-200 transition-colors"
+                  className="text-[11px] px-2.5 py-1 bg-gray-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300 rounded-md text-gray-600 border border-gray-200 transition-colors cursor-pointer"
                 >
-                  {d.name} ({d.dosage})
+                  + {d.name} ({d.dosage})
                 </button>
               ))}
             </div>
+            {quickAddFeedback && (
+              <p className="text-[11px] text-emerald-700 font-bold flex items-center gap-1" dir="rtl">
+                <Check size={13} />
+                <span>{quickAddFeedback}</span>
+              </p>
+            )}
           </div>
 
           {/* Automated Drug Interaction Warnings */}

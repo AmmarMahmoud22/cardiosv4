@@ -56,6 +56,7 @@ export interface PatientContext {
 interface Props {
   patientContext?: PatientContext;
   externalOpenTrigger?: number;
+  externalAutoSend?: { id: number; text: string } | null;
   isAiBlocked?: boolean;
   aiBlockedReason?: string;
 }
@@ -70,6 +71,7 @@ const GENERAL_PROMPTS = [
 export default function GeminiChat({
   patientContext,
   externalOpenTrigger,
+  externalAutoSend,
   isAiBlocked = false,
   aiBlockedReason
 }: Props) {
@@ -82,6 +84,7 @@ export default function GeminiChat({
   const [knowledgeSettings, setKnowledgeSettings] = useState<KnowledgeSettings>(DEFAULT_KNOWLEDGE_SETTINGS);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const lastAutoSendIdRef = useRef<number>(0);
 
   useEffect(() => {
     const unsub = subscribeToKnowledgeSources(setKnowledgeSources, true);
@@ -102,6 +105,15 @@ export default function GeminiChat({
       setIsOpen(true);
     }
   }, [externalOpenTrigger]);
+
+  // If externalAutoSend changes, open drawer and immediately dispatch the query
+  useEffect(() => {
+    if (externalAutoSend && externalAutoSend.id > 0 && externalAutoSend.id !== lastAutoSendIdRef.current) {
+      lastAutoSendIdRef.current = externalAutoSend.id;
+      setIsOpen(true);
+      handleSendMessage(externalAutoSend.text);
+    }
+  }, [externalAutoSend]);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });

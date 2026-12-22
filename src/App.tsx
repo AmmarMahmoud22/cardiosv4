@@ -15,6 +15,7 @@ import { Stethoscope, FlaskConical, ArrowRight } from 'lucide-react';
 
 import LaboratoryPortal from './components/LaboratoryPortal';
 import SuperAdminPortal from './components/SuperAdminPortal';
+import AuthActionPage from './components/AuthActionPage';
 import AuthModal, { UserRole } from './components/AuthModal';
 import { OfflineSyncBanner } from './components/OfflineSyncBanner';
 import { signOut } from 'firebase/auth';
@@ -22,7 +23,12 @@ import { auth } from './lib/firebase';
 import { StaffRole } from './types/clinic';
 
 export default function App() {
-  const [view, setView] = useState<'landing' | 'dashboard' | 'portal' | 'lab-portal' | 'admin' | 'booking'>('landing');
+  const [view, setView] = useState<'landing' | 'dashboard' | 'portal' | 'lab-portal' | 'admin' | 'booking' | 'auth-action'>('landing');
+  const [authActionParams, setAuthActionParams] = useState<{
+    mode: string;
+    oobCode: string;
+    continueUrl: string;
+  } | null>(null);
   const [portalPatientId, setPortalPatientId] = useState<string>('');
   const [doctorAuthed, setDoctorAuthed] = useState<boolean>(false);
   const [doctorId, setDoctorId] = useState<string>('');
@@ -49,7 +55,9 @@ export default function App() {
     let hasValidDoctor = false;
     if (isDoctorAuthenticated()) {
       try {
-        const savedDoc = sessionStorage.getItem('cardios_doctor_profile');
+        const savedDoc =
+          localStorage.getItem('cardios_doctor_profile') ||
+          sessionStorage.getItem('cardios_doctor_profile');
         if (savedDoc) {
           const parsed = JSON.parse(savedDoc);
           if (parsed?.id && !DEMO_DOCTOR_IDS.includes(parsed.id)) {
@@ -63,6 +71,7 @@ export default function App() {
           } else {
             setDoctorAuthenticated(false);
             sessionStorage.removeItem('cardios_doctor_profile');
+            localStorage.removeItem('cardios_doctor_profile');
           }
         } else {
           setDoctorAuthenticated(false);
@@ -74,7 +83,9 @@ export default function App() {
 
     let hasValidLab = false;
     try {
-      const savedLab = sessionStorage.getItem('cardios_lab_profile');
+      const savedLab =
+        localStorage.getItem('cardios_lab_profile') ||
+        sessionStorage.getItem('cardios_lab_profile');
       if (savedLab) {
         const parsed = JSON.parse(savedLab);
         if (parsed?.id && !DEMO_LAB_IDS.includes(parsed.id)) {
@@ -86,16 +97,29 @@ export default function App() {
           hasValidLab = true;
         } else {
           sessionStorage.removeItem('cardios_lab_profile');
+          localStorage.removeItem('cardios_lab_profile');
         }
       }
     } catch {
       // ignore storage read errors
     }
 
-    // Check for URL params (?portal=true&patientId=..., ?booking=true&clinicCode=..., ?lab=true, ?admin=true)
+    // Check for URL params (?mode=resetPassword&oobCode=..., ?portal=true&patientId=..., ?booking=true&clinicCode=..., ?lab=true, ?admin=true)
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('booking') === 'true') {
+      const authMode = params.get('mode')?.trim() || '';
+      const oobCode = params.get('oobCode')?.trim() || '';
+      if (
+        oobCode &&
+        (authMode === 'resetPassword' || authMode === 'verifyEmail' || authMode === 'recoverEmail')
+      ) {
+        setAuthActionParams({
+          mode: authMode,
+          oobCode,
+          continueUrl: params.get('continueUrl')?.trim() || ''
+        });
+        setView('auth-action');
+      } else if (params.get('booking') === 'true') {
         const cCode = params.get('clinicCode')?.trim() || '';
         if (cCode) {
           setClinicCode(cCode);
@@ -129,11 +153,25 @@ export default function App() {
         }
       } else if (params.get('admin') === 'true') {
         setView('admin');
+      } else {
+        // Restore last active portal on refresh / reopen when session was persisted
+        const lastView =
+          localStorage.getItem('cardios_last_portal_view') ||
+          sessionStorage.getItem('cardios_last_portal_view');
+        if (lastView === 'lab-portal' && hasValidLab) {
+          setView('lab-portal');
+        } else if (lastView === 'dashboard' && hasValidDoctor) {
+          setView('dashboard');
+        } else if (hasValidDoctor && !hasValidLab) {
+          setView('dashboard');
+        } else if (hasValidLab && !hasValidDoctor) {
+          setView('lab-portal');
+        }
       }
     }
   }, []);
 
-  const navigateTo = (newView: 'landing' | 'dashboard' | 'portal' | 'lab-portal' | 'admin' | 'booking') => {
+  const navigateTo = (newView: 'landing' | 'dashboard' | 'portal' | 'lab-portal' | 'admin' | 'booking' | 'auth-action') => {
     if (typeof window !== 'undefined' && window.history && window.location.search) {
       window.history.replaceState({}, '', window.location.pathname);
     }
@@ -150,6 +188,9 @@ export default function App() {
     setStaffName('');
     try {
       sessionStorage.removeItem('cardios_doctor_profile');
+      localStorage.removeItem('cardios_doctor_profile');
+      sessionStorage.removeItem('cardios_last_portal_view');
+      localStorage.removeItem('cardios_last_portal_view');
     } catch {}
     await signOut(auth).catch(() => {});
     navigateTo('landing');
@@ -163,6 +204,9 @@ export default function App() {
     setTechnicianName('');
     try {
       sessionStorage.removeItem('cardios_lab_profile');
+      localStorage.removeItem('cardios_lab_profile');
+      sessionStorage.removeItem('cardios_last_portal_view');
+      localStorage.removeItem('cardios_last_portal_view');
     } catch {}
     await signOut(auth).catch(() => {});
     navigateTo('landing');
@@ -170,6 +214,19 @@ export default function App() {
 
   return (
     <>
+      {/* 0. Branded Arabic Password Reset & Email Verification Page */}
+      {view === 'auth-action' && authActionParams && (
+        <AuthActionPage
+          mode={authActionParams.mode}
+          oobCode={authActionParams.oobCode}
+          continueUrl={authActionParams.continueUrl}
+          onComplete={(target) => {
+            setAuthActionParams(null);
+            navigateTo(target);
+          }}
+        />
+      )}
+
       {/* 1. Patient QR Booking View (When scanned via QR with valid clinicCode) */}
       {view === 'booking' && (
         <PatientBookingView
@@ -342,10 +399,12 @@ export default function App() {
         onClose={() => setAuthModalOpen(false)}
         initialRole={authRole}
         initialMode={authModalMode}
-        onSuccess={(role, id, name, cCode, lCode, techName, resolvedStaffRole, resolvedStaffName) => {
+        onSuccess={(role, id, name, cCode, lCode, techName, resolvedStaffRole, resolvedStaffName, rememberMe = true) => {
+          const targetStorage = rememberMe ? localStorage : sessionStorage;
+          const otherStorage = rememberMe ? sessionStorage : localStorage;
           if ((role === 'doctor' || role === 'receptionist') && id) {
             const finalStaffRole: StaffRole = role === 'receptionist' ? 'receptionist' : (resolvedStaffRole || 'doctor');
-            setDoctorAuthenticated(true);
+            setDoctorAuthenticated(true, rememberMe);
             setDoctorAuthed(true);
             setDoctorId(id);
             setDoctorName(name || '');
@@ -353,13 +412,16 @@ export default function App() {
             setStaffRole(finalStaffRole);
             setStaffName(resolvedStaffName || '');
             try {
-              sessionStorage.setItem('cardios_doctor_profile', JSON.stringify({
+              otherStorage.removeItem('cardios_doctor_profile');
+              otherStorage.removeItem('cardios_last_portal_view');
+              targetStorage.setItem('cardios_doctor_profile', JSON.stringify({
                 id,
                 name: name || '',
                 clinicCode: cCode || '',
                 staffRole: finalStaffRole,
                 staffName: resolvedStaffName || ''
               }));
+              targetStorage.setItem('cardios_last_portal_view', 'dashboard');
             } catch {}
             setView('dashboard');
           } else if (role === 'lab' && id) {
@@ -369,12 +431,15 @@ export default function App() {
             setLabCode(lCode || '');
             setTechnicianName(techName || '');
             try {
-              sessionStorage.setItem('cardios_lab_profile', JSON.stringify({
+              otherStorage.removeItem('cardios_lab_profile');
+              otherStorage.removeItem('cardios_last_portal_view');
+              targetStorage.setItem('cardios_lab_profile', JSON.stringify({
                 id,
                 name: name || '',
                 labCode: lCode || '',
                 technicianName: techName || ''
               }));
+              targetStorage.setItem('cardios_last_portal_view', 'lab-portal');
             } catch {}
             setView('lab-portal');
           } else if (role === 'patient' && id) {
