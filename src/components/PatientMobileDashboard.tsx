@@ -443,6 +443,13 @@ export default function PatientMobileDashboard({
     }
   };
 
+  // Dosage strings arrive as "81 mg" or occasionally "mg 81"; render them one way: number then unit.
+  const formatDosage = (value: any) => {
+    const raw = String(value ?? '').trim();
+    const unitFirst = raw.match(/^(mg|mcg|g|iu|ml)\.?\s*([\d.\/]+)$/i);
+    return unitFirst ? `${unitFirst[2]} ${unitFirst[1]}` : raw;
+  };
+
   const completedCount = medsView.filter(m => m.taken).length;
   const adherencePercent = meds.length > 0 ? Math.round((completedCount / meds.length) * 100) : 0;
 
@@ -954,7 +961,7 @@ export default function PatientMobileDashboard({
                           {med.name}
                         </p>
                         <p className="text-[11px] text-slate-500 mt-0.5">
-                          {med.dosage}{med.instructions ? ` • ${med.instructions}` : ''}
+                          <span dir="ltr" style={{unicodeBidi: 'isolate'}} className="inline-block">{formatDosage(med.dosage)}</span>{med.instructions ? ` • ${med.instructions}` : ''}
                         </p>
                       </div>
                     </div>
