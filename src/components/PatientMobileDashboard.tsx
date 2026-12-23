@@ -908,82 +908,75 @@ export default function PatientMobileDashboard({
         {/* TAB 2: MEDICATION SCHEDULE (Synced live from Doctor's EHR) */}
         {activeTab === 'meds' && (
           <div className="space-y-3">
-            <div className="bg-white p-4 rounded-3xl shadow-sm border border-gray-200">
-              <div className="flex items-center justify-between mb-3">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200">
+              <div className="flex items-start justify-between gap-3 mb-3">
                 <div>
-                  <h2 className="text-sm font-bold text-gray-900 flex items-center gap-2">
-                    <Pill className="text-indigo-600" size={18} />
+                  <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                    <Pill className="text-slate-400" size={16} />
                     جدول الأدوية والجرعات اليومية
                   </h2>
-                  <p className="text-[11px] text-gray-500">محدث ومزامن تلقائياً من روشتة طبيبك</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">محدث ومزامن تلقائياً من روشتة طبيبك</p>
                 </div>
-                <div className="w-10 h-10 rounded-full bg-indigo-50 text-indigo-700 font-bold flex items-center justify-center text-xs border border-indigo-200">
-                  {completedCount}/{meds.length}
-                </div>
+                <span className="text-xs font-medium text-slate-500 shrink-0 pt-0.5">{completedCount}/{meds.length}</span>
               </div>
 
               {/* Progress bar */}
-              <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden mb-4">
+              <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden mb-3">
                 <div
-                  className="bg-gradient-to-r from-blue-600 to-indigo-600 h-full transition-all duration-300"
+                  className="bg-emerald-700 h-full transition-all duration-300"
                   style={{width: `${adherencePercent}%`}}
                 />
               </div>
 
+              {overdueMeds.length > 0 && (
+                <div className="mb-1 py-2 flex items-start gap-2 text-xs text-slate-700 border-b border-slate-100">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mt-1.5 shrink-0" />
+                  <span>فاتتك جرعة: {overdueMeds.map(m => `${m.name} (${m.reminderTime})`).join('، ')}. خذ الدواء وسجّله الآن.</span>
+                </div>
+              )}
+
               {/* Medication List */}
-              <div className="space-y-2.5">
-                {overdueMeds.length > 0 && (
-                  <div className="p-3 rounded-2xl border border-red-300 bg-red-50 text-red-800 text-xs font-bold">
-                    ⏰ فاتتك جرعة: {overdueMeds.map(m => `${m.name} (${m.reminderTime})`).join('، ')}. خذ الدواء وسجّله الآن.
-                  </div>
-                )}
+              <div className="divide-y divide-slate-100">
                 {medsView.map((med) => (
                   <div
                     key={med.id}
                     onClick={() => toggleMedication(med.id)}
-                    className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
-                      med.taken
-                        ? 'bg-emerald-50/60 border-emerald-300 shadow-2xs'
-                        : 'bg-white border-gray-200 hover:border-blue-300'
-                    }`}
+                    className="py-3 flex items-center justify-between gap-3 cursor-pointer"
                   >
-                    <div className="flex items-center gap-3">
-                      <div className={`w-7 h-7 rounded-xl flex items-center justify-center text-xs font-bold transition-all ${
-                        med.taken ? 'bg-emerald-600 text-white' : 'border-2 border-gray-300 bg-gray-50 text-transparent'
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className={`w-5 h-5 rounded-md flex items-center justify-center text-[11px] font-bold shrink-0 border ${
+                        med.taken ? 'bg-emerald-700 border-emerald-700 text-white' : 'border-slate-300 text-transparent'
                       }`}>
                         ✓
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h4 className={`text-sm font-bold ${med.taken ? 'line-through text-gray-400' : 'text-gray-900'}`}>
-                            {med.name}
-                          </h4>
-                          <span className="text-xs px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold border border-blue-200">
-                            {med.dosage}
-                          </span>
-                        </div>
-                        <p className="text-xs text-gray-500 mt-0.5">{med.instructions}</p>
+                      </span>
+                      <div className="min-w-0">
+                        <p className={`text-sm font-medium ${med.taken ? 'line-through text-slate-400' : 'text-slate-900'}`}>
+                          {med.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          {med.dosage}{med.instructions ? ` • ${med.instructions}` : ''}
+                        </p>
                       </div>
                     </div>
 
-                    <span className="text-[10px] font-bold px-2 py-1 rounded-md bg-gray-100 text-gray-600">
-                      {med.reminderTime ? `⏰ ${med.reminderTime}` : ''} {med.timeSlot === 'Morning' ? '🌅 صباحاً' : med.timeSlot === 'Afternoon' ? '☀️ ظهراً' : '🌙 مساءً'}{isOverdue(med) ? ' • فائتة' : ''}
+                    <span className="text-[11px] text-slate-500 shrink-0 text-left">
+                      {med.reminderTime}{med.timeSlot === 'Morning' ? ' صباحاً' : med.timeSlot === 'Afternoon' ? ' ظهراً' : ' مساءً'}{isOverdue(med) ? ' • فائتة' : ''}
                     </span>
                   </div>
                 ))}
 
                 {meds.length === 0 && (
-                  <div className="p-6 text-center text-gray-400 text-xs">
+                  <div className="py-6 text-center text-slate-400 text-xs">
                     لم يقم الطبيب بإضافة أدوية لهذا الملف بعد.
                   </div>
                 )}
               </div>
             </div>
 
-            <div className="p-3.5 bg-blue-50/60 rounded-2xl border border-blue-200 text-xs text-blue-900 flex items-start gap-2">
-              <ShieldCheck size={18} className="text-blue-600 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2 px-1 text-[11px] text-slate-500">
+              <ShieldCheck size={14} className="text-slate-400 shrink-0 mt-0.5" />
               <p>
-                <strong>تنبيه طبي:</strong> الالتزام بمواعيد وجرعات حاصرات بيتا ومضادات الضغط ضروري لانتظام الدورة الدموية وحماية عضلة القلب.
+                <strong className="font-medium text-slate-700">تنبيه طبي:</strong> الالتزام بمواعيد وجرعات حاصرات بيتا ومضادات الضغط ضروري لانتظام الدورة الدموية وحماية عضلة القلب.
               </p>
             </div>
           </div>

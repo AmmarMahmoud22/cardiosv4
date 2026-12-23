@@ -158,27 +158,25 @@ export default function AlertPanel({
   const activeAlerts = alerts.filter(a => !a.status);
 
   return (
-    <div className="bg-white p-5 sm:p-6 rounded-3xl shadow-sm border border-slate-200 mt-6 font-sans" dir="rtl">
-      <div className="flex items-center justify-between mb-4">
-        <h2 className="text-base font-black text-slate-800 flex items-center gap-2">
-          <AlertCircle className="text-red-600" size={20} />
+    <div className="bg-white p-5 rounded-2xl border border-slate-200 mt-6 font-sans" dir="rtl">
+      <div className="flex items-center justify-between mb-3">
+        <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+          <AlertCircle className="text-slate-400" size={18} />
           <span>تنبيهات الضغط الحرجة والمراقبة المستمرة (Active RPM Alerts)</span>
         </h2>
         {activeAlerts.length > 0 && (
-          <span className="text-xs font-bold bg-red-100 text-red-800 px-2.5 py-0.5 rounded-full">
-            {activeAlerts.length} تنبيه حرج
-          </span>
+          <span className="text-xs text-slate-500 shrink-0">{activeAlerts.length} تنبيه حرج</span>
         )}
       </div>
 
       {missedDoses.length > 0 && (
-        <div className="space-y-2.5 mb-4">
+        <div className="divide-y divide-slate-100 border-b border-slate-100">
           {missedDoses.map((d: any) => (
-            <div key={d.key} className="p-3.5 border-r-4 border-amber-500 bg-amber-50/80 rounded-2xl flex items-start gap-2">
-              <Clock className="text-amber-600 mt-0.5 shrink-0" size={16} />
+            <div key={d.key} className="py-2.5 flex items-start gap-2">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mt-1.5 shrink-0" />
               <div>
-                <p className="font-bold text-xs text-amber-900">جرعة فائتة: {d.med} • المريض: {d.patientName}</p>
-                <p className="text-[11px] text-slate-600 mt-0.5">ميعاد الجرعة {d.time} ولم يسجّل المريض أخذها اليوم</p>
+                <p className="text-xs font-medium text-slate-800">جرعة فائتة: {d.med} • المريض: {d.patientName}</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">ميعاد الجرعة {d.time} ولم يسجّل المريض أخذها اليوم</p>
               </div>
             </div>
           ))}
@@ -186,19 +184,19 @@ export default function AlertPanel({
       )}
 
       {unreadByPatient.length > 0 && (
-        <div className="space-y-2.5 mb-4">
+        <div className="divide-y divide-slate-100 border-b border-slate-100">
           {unreadByPatient.map((u: any) => (
-            <div key={u.patientId} className="p-3.5 border-r-4 border-blue-500 bg-blue-50/80 rounded-2xl flex items-center justify-between gap-3">
-              <div className="flex items-start gap-2">
-                <MessageCircle className="text-blue-600 mt-0.5 shrink-0" size={16} />
-                <div>
-                  <p className="font-bold text-xs text-blue-900">رسالة جديدة من المريض: {u.patientName || u.patientId} ({u.count})</p>
-                  <p className="text-[11px] text-slate-600 mt-0.5">{u.text} • افتح ملف المريض للرد</p>
+            <div key={u.patientId} className="py-2.5 flex items-center justify-between gap-3">
+              <div className="flex items-start gap-2 min-w-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-slate-400 mt-1.5 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-800">رسالة جديدة من المريض: {u.patientName || u.patientId} ({u.count})</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5 truncate">{u.text} • افتح ملف المريض للرد</p>
                 </div>
               </div>
               <button
                 onClick={() => markMsgsSeen(u.patientId, u.last)}
-                className="px-3 py-1.5 bg-white border border-blue-200 text-slate-700 font-bold text-xs rounded-xl shrink-0"
+                className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-lg shrink-0"
               >
                 تم الاطلاع
               </button>
@@ -208,34 +206,36 @@ export default function AlertPanel({
       )}
 
       {activeAlerts.length > 0 ? (
-        <div className="space-y-2.5">
+        <div className="divide-y divide-slate-100">
           {activeAlerts.map(alert => (
-            <div key={alert.id} className="p-3.5 border-r-4 border-red-500 bg-red-50/80 rounded-2xl flex items-center justify-between gap-3">
-              <div>
-                <p className="font-bold text-xs text-red-900">{(Number(alert.systolic) < 90 || Number(alert.diastolic) < 60) ? 'قراءة ضغط منخفضة' : 'قراءة ضغط مرتفعة'}: {alert.systolic}/{alert.diastolic} mmHg</p>
-                <p className="text-[11px] text-slate-600 mt-0.5">
-                  المريض: {alert.patientName || alert.patientId || 'غير محدد'} • {formatAlertTime(alert.timestamp)}
-                </p>
+            <div key={alert.id} className="py-3 flex items-center justify-between gap-3">
+              <div className="flex items-start gap-2 min-w-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500 mt-1.5 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-900">
+                    {(Number(alert.systolic) < 90 || Number(alert.diastolic) < 60) ? 'قراءة ضغط منخفضة' : 'قراءة ضغط مرتفعة'}: <span className="font-mono">{alert.systolic}/{alert.diastolic}</span> mmHg
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    المريض: {alert.patientName || alert.patientId || 'غير محدد'} • {formatAlertTime(alert.timestamp)}
+                  </p>
+                </div>
               </div>
               <button
                 onClick={() => acknowledgeAlert(alert.id)}
-                className="px-3 py-1.5 bg-white border border-red-200 hover:bg-emerald-50 hover:text-emerald-700 text-slate-700 font-bold text-xs rounded-xl transition-all shadow-xs flex items-center gap-1 shrink-0"
+                className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-lg transition-colors shrink-0"
               >
-                <CheckCircle className="text-emerald-600" size={14} />
-                <span>تأكيد المراجعة</span>
+                تأكيد المراجعة
               </button>
             </div>
           ))}
         </div>
       ) : (
-        <div className="p-4 bg-emerald-50/60 border border-emerald-200/60 rounded-2xl flex items-center gap-3 text-emerald-950 text-xs">
-          <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 border border-emerald-300">
-            <ShieldCheck size={18} />
-          </div>
-          <div>
-            <span className="font-bold block">لا توجد تنبيهات ضغط حرجة معلقة</span>
-            <span className="text-[11px] text-emerald-800">جميع قراءات الضغط المرسلة من أجهزة المرضى بالعيادة ضمن النطاق الآمن المستقر.</span>
-          </div>
+        <div className="py-2">
+          <p className="text-xs font-medium text-slate-800 flex items-center gap-2">
+            <ShieldCheck size={16} className="text-emerald-600" />
+            <span>لا توجد تنبيهات ضغط حرجة معلقة</span>
+          </p>
+          <p className="text-[11px] text-slate-500 mt-1 pr-6">جميع قراءات الضغط المرسلة من أجهزة المرضى بالعيادة ضمن النطاق الآمن المستقر.</p>
         </div>
       )}
     </div>

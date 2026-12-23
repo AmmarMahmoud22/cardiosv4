@@ -209,12 +209,12 @@ export default function PatientTable({
   }, [filteredPatients, currentPage, pageSize]);
 
   return (
-    <div className="bg-white p-5 sm:p-6 rounded-3xl shadow-sm border border-slate-200 mt-6 font-sans" dir={direction}>
+    <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 mt-6 font-sans" dir={direction}>
       {/* Table Header & Search */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
         <div>
-          <h2 className="text-lg font-black text-slate-800 flex items-center gap-2">
-            <Stethoscope size={20} className="text-blue-600" />
+          <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+            <Stethoscope size={18} className="text-slate-400" />
             <span>{isRTL ? 'سجل مرضى عيادة القلب (Active Cardiology Patients)' : 'Cardiology Patient Directory & EHR Records'}</span>
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
@@ -230,64 +230,38 @@ export default function PatientTable({
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder={isRTL ? 'بحث بالاسم أو التشخيص أو الهاتف...' : 'Search by name, diagnosis or phone...'}
-            className={`w-full ${isRTL ? 'pr-10 pl-3' : 'pl-10 pr-3'} py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all`}
+            className={`w-full ${isRTL ? 'pr-10 pl-3' : 'pl-10 pr-3'} py-2 text-xs bg-white border border-slate-200 rounded-lg focus:ring-1 focus:ring-emerald-600 focus:border-emerald-600 transition-colors`}
           />
         </div>
       </div>
 
       {/* Filter Chips */}
-      <div className="flex flex-wrap items-center gap-2 mb-4">
-        <span className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
-          <Filter size={12} />
-          <span>{isRTL ? 'تصفية:' : 'Filter:'}</span>
-        </span>
-        <button
-          onClick={() => setFilterStatus('all')}
-          className={`px-3 py-1 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-            filterStatus === 'all'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-          }`}
-        >
-          {isRTL ? 'كل المرضى' : 'All Patients'} ({doctorIsolatedPatients.length})
-        </button>
-        <button
-          onClick={() => setFilterStatus('alerts')}
-          className={`px-3 py-1 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-            filterStatus === 'alerts'
-              ? 'bg-red-600 text-white shadow-xs'
-              : 'bg-red-50 text-red-700 hover:bg-red-100'
-          }`}
-        >
-          {isRTL ? 'تنبيهات الضغط الحرج' : 'Critical BP Alerts'} ({doctorIsolatedPatients.filter(p => alertPatientSet.has(p.id) || p.status?.includes('تنبيه') || p.status?.includes('Alert')).length})
-        </button>
-        <button
-          onClick={() => setFilterStatus('stable')}
-          className={`px-3 py-1 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-            filterStatus === 'stable'
-              ? 'bg-emerald-600 text-white shadow-xs'
-              : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-          }`}
-        >
-          {isRTL ? 'الحالات المستقرة' : 'Stable Cases'}
-        </button>
-        <button
-          onClick={() => setFilterStatus('heart-failure')}
-          className={`px-3 py-1 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-            filterStatus === 'heart-failure'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
-          }`}
-        >
-          {isRTL ? 'قصور عضلة القلب (HFrEF)' : 'Heart Failure (HFrEF)'}
-        </button>
+      <div className="flex flex-wrap items-center gap-1.5 mb-4">
+        {[
+          {key: 'all', label: isRTL ? 'كل المرضى' : 'All Patients', count: doctorIsolatedPatients.length},
+          {key: 'alerts', label: isRTL ? 'تنبيهات الضغط' : 'BP Alerts', count: doctorIsolatedPatients.filter(p => alertPatientSet.has(p.id) || p.status?.includes('تنبيه') || p.status?.includes('Alert')).length},
+          {key: 'stable', label: isRTL ? 'الحالات المستقرة' : 'Stable', count: null},
+          {key: 'heart-failure', label: isRTL ? 'قصور عضلة القلب (HFrEF)' : 'Heart Failure', count: null}
+        ].map(chip => (
+          <button
+            key={chip.key}
+            onClick={() => setFilterStatus(chip.key)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+              filterStatus === chip.key
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {chip.label}{chip.count !== null ? ` (${chip.count})` : ''}
+          </button>
+        ))}
       </div>
 
       {/* Desktop / Tablet Table View (hidden on mobile) */}
       <div className="hidden md:block overflow-x-auto">
         <table className={`w-full ${isRTL ? 'text-right' : 'text-left'} text-xs`}>
           <thead>
-            <tr className="text-slate-400 border-b border-slate-100 text-[11px] font-bold uppercase">
+            <tr className="text-slate-500 border-b border-slate-200 text-[11px] font-medium">
               <th className={`pb-3 ${isRTL ? 'pr-2' : 'pl-2'}`}>{isRTL ? 'المريض والسن' : 'Patient & Age'}</th>
               <th className="pb-3">{isRTL ? 'التشخيص القلبي' : 'Cardiovascular Diagnosis'}</th>
               <th className="pb-3 text-center">{isRTL ? 'كفاءة القلب (EF%)' : 'Cardiac EF%'}</th>
@@ -303,11 +277,11 @@ export default function PatientTable({
                 <tr key={patient.id} className="hover:bg-slate-50/80 transition-colors group">
                   <td className={`py-3.5 ${isRTL ? 'pr-2' : 'pl-2'}`}>
                     <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-xs border border-blue-100">
+                      <div className="w-9 h-9 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center">
                         <User size={16} />
                       </div>
                       <div>
-                        <div className="font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
+                        <div className="font-medium text-slate-900">
                           {displayName}
                         </div>
                         <div className="text-[11px] text-slate-400">
@@ -328,26 +302,25 @@ export default function PatientTable({
                   </td>
                   <td className="py-3.5 text-center font-mono font-bold">
                     {patient.ef ? (
-                      <span className={`px-2 py-0.5 rounded-md text-[11px] ${
-                        patient.ef <= 40
-                          ? 'bg-red-100 text-red-800'
-                          : patient.ef < 50
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-emerald-100 text-emerald-800'
-                      }`} title={patient.ef <= 40 ? 'HFrEF' : patient.ef < 50 ? 'HFmrEF' : 'HFpEF / Normal'}>
+                      <span
+                        className={`font-mono text-xs font-medium ${
+                          patient.ef <= 40
+                            ? 'text-red-600'
+                            : patient.ef < 50
+                            ? 'text-amber-600'
+                            : 'text-slate-700'
+                        }`}
+                        title={patient.ef <= 40 ? 'HFrEF' : patient.ef < 50 ? 'HFmrEF' : 'HFpEF / Normal'}
+                      >
                         {patient.ef}%
                       </span>
                     ) : (
-                      <span className="text-slate-400">-</span>
+                      <span className="text-slate-300">-</span>
                     )}
                   </td>
                   <td className="py-3.5">
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                      isAlert
-                        ? 'bg-red-50 text-red-700 border border-red-200'
-                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    }`}>
-                      {isAlert ? <AlertTriangle size={12} /> : <CheckCircle2 size={12} />}
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                      <span className={`w-1.5 h-1.5 rounded-full ${isAlert ? 'bg-red-500' : 'bg-emerald-500'}`} />
                       <span>{patient.status}</span>
                     </span>
                   </td>
@@ -355,7 +328,7 @@ export default function PatientTable({
                     <div className="inline-flex items-center gap-1.5">
                       <button
                         onClick={() => onSelectPatient(patient.id)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-600 hover:text-white text-blue-700 font-bold rounded-xl transition-all active:scale-95 text-xs border border-blue-200 hover:border-transparent cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 font-medium rounded-lg transition-colors text-xs border border-slate-200 cursor-pointer"
                       >
                         <span>{isRTL ? 'الملف السريري' : 'Clinical Profile'}</span>
                         <ChevronRight size={14} className={isRTL ? 'transform -scale-x-100' : ''} />
@@ -364,7 +337,7 @@ export default function PatientTable({
                         <button
                           type="button"
                           onClick={() => setDeleteTarget(patient)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer"
+                          className="p-1.5 text-slate-300 hover:text-rose-600 transition-colors cursor-pointer"
                           title={isRTL ? 'حذف ملف المريض' : 'Delete patient'}
                         >
                           <Trash2 size={15} />
@@ -379,11 +352,11 @@ export default function PatientTable({
               <tr>
                 <td colSpan={5} className="py-12 text-center">
                   {doctorIsolatedPatients.length > 0 ? (
-                    <div className="max-w-md mx-auto space-y-3 p-5 bg-slate-50 border border-dashed border-slate-200 rounded-3xl">
-                      <div className="w-12 h-12 rounded-2xl bg-slate-200/70 text-slate-600 flex items-center justify-center mx-auto">
+                    <div className="max-w-md mx-auto space-y-3 p-5 bg-white border border-dashed border-slate-200 rounded-xl">
+                      <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
                         <Filter size={22} />
                       </div>
-                      <h3 className="font-black text-sm text-slate-900">
+                      <h3 className="font-semibold text-sm text-slate-900">
                         {isRTL ? 'لا توجد حالات مطابقة للتصفية أو البحث الحالي' : 'No matching patients for current filter'}
                       </h3>
                       <p className="text-xs text-slate-500 leading-relaxed max-w-sm mx-auto">
@@ -397,17 +370,17 @@ export default function PatientTable({
                           setFilterStatus('all');
                           setSearchTerm('');
                         }}
-                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
+                        className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg transition-colors cursor-pointer"
                       >
                         {isRTL ? 'عرض كل المرضى' : 'Show All Patients'}
                       </button>
                     </div>
                   ) : (
-                    <div className="max-w-md mx-auto space-y-3 p-4 bg-slate-50 border border-dashed border-slate-200 rounded-3xl">
-                      <div className="w-12 h-12 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center mx-auto border border-blue-200">
+                    <div className="max-w-md mx-auto space-y-3 p-4 bg-white border border-dashed border-slate-200 rounded-xl">
+                      <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
                         <Stethoscope size={24} />
                       </div>
-                      <h3 className="font-black text-sm text-slate-900">
+                      <h3 className="font-semibold text-sm text-slate-900">
                         {isReceptionist
                           ? `أهلاً بك يا ${staffName || 'طاقم العيادة'}`
                           : doctorName
@@ -422,7 +395,7 @@ export default function PatientTable({
                       {onOpenNewPatientModal && (
                         <button
                           onClick={onOpenNewPatientModal}
-                          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                          className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg transition-colors inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Sparkles size={14} className="text-blue-200" />
                           <span>فتح أول ملف مريض في عيادتك الآن</span>
@@ -438,86 +411,66 @@ export default function PatientTable({
       </div>
 
       {/* Mobile Card View (< md) */}
-      <div className="block md:hidden space-y-3">
+      <div className="block md:hidden divide-y divide-slate-100">
         {paginatedPatients.map((patient) => {
           const isAlert = alertPatientSet.has(patient.id) || patient.status?.includes('تنبيه') || patient.status?.includes('Alert');
           return (
-            <div
-              key={patient.id}
-              className="bg-slate-50/70 border border-slate-200 rounded-2xl p-4 transition-all hover:bg-slate-50 active:bg-blue-50/40"
-            >
-              <div className="flex items-start justify-between gap-2 mb-2.5">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-xl bg-blue-100/70 text-blue-700 flex items-center justify-center font-bold text-sm border border-blue-200/60 shrink-0">
-                    <User size={18} />
-                  </div>
-                  <div>
-                    <h3 className="font-black text-sm text-slate-900 leading-snug">
-                      {patient.name}
-                    </h3>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      {patient.dob} {patient.gender ? `• ${patient.gender}` : ''}
-                      {patient.phone ? ` • ${patient.phone}` : ''}
-                    </p>
-                  </div>
+            <div key={patient.id} className="py-4 first:pt-0 last:pb-0">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-semibold text-sm text-slate-900 truncate">
+                    {patient.name}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {patient.dob}{patient.gender ? ` • ${patient.gender}` : ''}{patient.phone ? ` • ${patient.phone}` : ''}
+                  </p>
                 </div>
-
-                <span
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 ${
-                    isAlert
-                      ? 'bg-red-100 text-red-800 border border-red-200'
-                      : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                  }`}
-                >
-                  {isAlert ? <AlertTriangle size={11} /> : <CheckCircle2 size={11} />}
-                  <span>{isAlert ? 'تنبيه ضغط' : 'مستقر'}</span>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 shrink-0 pt-0.5">
+                  <span className={`w-1.5 h-1.5 rounded-full ${isAlert ? 'bg-red-500' : 'bg-emerald-500'}`} />
+                  {isAlert ? 'تنبيه ضغط' : 'مستقر'}
                 </span>
               </div>
 
-              {/* Diagnosis and Risk */}
-              <div className="bg-white rounded-xl p-2.5 border border-slate-200/70 mb-3 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-slate-700 line-clamp-1">
+              <div className="flex items-start justify-between gap-3 mt-2">
+                <div className="min-w-0">
+                  <p className="text-xs text-slate-700 leading-relaxed">
                     {patient.diagnosis || 'فحص دوري ومتابعة ضغط'}
-                  </span>
-                  {patient.ef && (
-                    <span
-                      className={`px-2 py-0.5 rounded-md font-mono text-[11px] font-black shrink-0 ${
-                        patient.ef <= 40
-                          ? 'bg-red-100 text-red-800'
-                          : patient.ef < 50
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-emerald-100 text-emerald-800'
-                      }`}
-                    >
-                      EF: {patient.ef}%
-                    </span>
+                  </p>
+                  {patient.riskTier && (
+                    <p className="text-[11px] text-red-600 mt-0.5">{patient.riskTier}</p>
                   )}
                 </div>
-                {patient.riskTier && (
-                  <span className="text-[10px] text-red-600 font-bold block mt-1">
-                    {patient.riskTier}
+                {patient.ef && (
+                  <span
+                    className={`text-xs font-mono font-medium shrink-0 ${
+                      patient.ef <= 40
+                        ? 'text-red-600'
+                        : patient.ef < 50
+                        ? 'text-amber-600'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    EF {patient.ef}%
                   </span>
                 )}
               </div>
 
-              {/* Action Buttons */}
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-between gap-2 mt-2">
                 <button
                   onClick={() => onSelectPatient(patient.id)}
-                  className="flex-1 py-2.5 px-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all active:scale-[0.98]"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800 py-1"
                 >
-                  <span>فتح الملف السريري والروشتة</span>
-                  <ChevronRight size={15} className="transform -scale-x-100" />
+                  <span>فتح الملف السريري</span>
+                  <ChevronRight size={14} className="transform -scale-x-100" />
                 </button>
                 {!isReceptionist && (
                   <button
                     type="button"
                     onClick={() => setDeleteTarget(patient)}
-                    className="p-2.5 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-xl transition-colors"
+                    className="p-1.5 text-slate-300 hover:text-rose-600 transition-colors"
                     title="حذف ملف المريض"
                   >
-                    <Trash2 size={16} />
+                    <Trash2 size={15} />
                   </button>
                 )}
               </div>
@@ -527,14 +480,11 @@ export default function PatientTable({
 
         {filteredPatients.length === 0 && !loading && (
           doctorIsolatedPatients.length > 0 ? (
-            <div className="py-8 text-center bg-slate-50 border border-dashed border-slate-200 rounded-3xl p-5 space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-slate-200/70 text-slate-600 flex items-center justify-center mx-auto">
-                <Filter size={22} />
-              </div>
-              <h3 className="font-black text-sm text-slate-900">
+            <div className="py-6 text-center space-y-2">
+              <h3 className="font-semibold text-sm text-slate-900">
                 {isRTL ? 'لا توجد حالات مطابقة للتصفية الحالية' : 'No matching patients'}
               </h3>
-              <p className="text-xs text-slate-500 max-w-xs mx-auto">
+              <p className="text-xs text-slate-500">
                 {isRTL
                   ? `يوجد ${doctorIsolatedPatients.length} مريض بالعيادة، لكن لا توجد نتائج لهذا الفلتر.`
                   : `${doctorIsolatedPatients.length} patients exist in your clinic.`}
@@ -545,24 +495,21 @@ export default function PatientTable({
                   setFilterStatus('all');
                   setSearchTerm('');
                 }}
-                className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer"
+                className="px-3 py-1.5 border border-slate-200 text-slate-700 text-xs font-medium rounded-lg cursor-pointer"
               >
                 {isRTL ? 'عرض كل المرضى' : 'Show All Patients'}
               </button>
             </div>
           ) : (
-            <div className="py-8 text-center bg-slate-50 border border-dashed border-slate-200 rounded-3xl p-5 space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center mx-auto border border-blue-200">
-                <Stethoscope size={22} />
-              </div>
-              <h3 className="font-black text-sm text-slate-900">
+            <div className="py-6 text-center space-y-2">
+              <h3 className="font-semibold text-sm text-slate-900">
                 {isReceptionist
                   ? `أهلاً بك يا ${staffName || 'طاقم العيادة'}`
                   : doctorName
                   ? formatDoctorGreeting(doctorName)
                   : 'سجل عيادتك الطبية المعزولة'}
               </h3>
-              <p className="text-xs text-slate-500 leading-relaxed max-w-xs mx-auto">
+              <p className="text-xs text-slate-500 leading-relaxed">
                 {isReceptionist
                   ? 'لا يوجد مرضى مسجلين في عيادة الطبيب بعد. يمكنك إضافة مريض جديد للبدء.'
                   : 'لا يوجد مرضى مسجلين في حسابك السريري بعد. يمكنك إضافة مريض جديد للبدء.'}
@@ -570,10 +517,9 @@ export default function PatientTable({
               {onOpenNewPatientModal && (
                 <button
                   onClick={onOpenNewPatientModal}
-                  className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg transition-colors cursor-pointer"
                 >
-                  <Sparkles size={14} className="text-blue-200" />
-                  <span>إضافة أول مريض الآن</span>
+                  إضافة أول مريض الآن
                 </button>
               )}
             </div>
