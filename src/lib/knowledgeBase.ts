@@ -161,13 +161,20 @@ function getChunkQualityMultiplier(text: string): number {
   // Reference lists are the worst offender for a drug-name query: every citation in the
   // bibliography mentions the drug, so a references page outranks the dosing table that
   // actually carries the dose.
+  // Abbreviation lists ("HCTZ   hydrochlorothiazide", "OH   orthostatic hypotension") define
+  // every term in the document, so they win every drug or term query while answering nothing.
+  const acronymRows = (trimmed.match(/\b[A-Z][A-Z0-9]{1,6}\s{2,}[A-Za-z]/g) || []).length;
   const citationMarks = (trimmed.match(/\bet al\./gi) || []).length;
   const yearRefs = (trimmed.match(/\((?:19|20)\d{2}\)|\b(?:19|20)\d{2}[;:]\d+/g) || []).length;
   const numberedRefs = (trimmed.match(/\b\d{1,3}\.\s+[A-Z][A-Za-z-]+ [A-Z]{1,3}[,.]/g) || []).length;
 
+  const summaryPage = /top 10 take-home|take-home messages|what's new|whats new|executive summary/i.test(trimmed);
+
   let multiplier = 1.0;
   if (isBoilerplate || dotLeaders >= 3) multiplier *= 0.4;
   if (citationMarks >= 2 || yearRefs >= 3 || numberedRefs >= 2) multiplier *= 0.3;
+  if (acronymRows >= 3) multiplier *= 0.3;
+  if (summaryPage) multiplier *= 0.75;
   if (readableLetters < 0.5 || weirdChars > 2) multiplier *= 0.3;
   if (digitRatio > 0.35 && !/mmhg|mg\/dl|\bmg\b|%|egfr|hba1c|class\s+[i1-3]/i.test(lower)) multiplier *= 0.6;
   return multiplier;
@@ -234,7 +241,12 @@ function tokenizeText(text: string): string[] {
  * header/title chunks can no longer saturate the score by matching generic
  * tokens like "cardiac", "guidelines" or "blood".
  */
-function buildIdfIndex(chunkTokenSets: Set<string>[]): { idf: Map<string, number>; unseenIdf: number } {
+function buildIdfIndex(chunkTokenSets: Set<string>[]): {
+  idf: Map<string, number>;
+  unseenIdf: number;
+  documentFrequency: Map<string, number>;
+  totalChunks: number;
+} {
   const n = chunkTokenSets.length || 1;
   const df = new Map<string, number>();
   for (const cts of chunkTokenSets) {
@@ -243,7 +255,7 @@ function buildIdfIndex(chunkTokenSets: Set<string>[]): { idf: Map<string, number
   const idf = new Map<string, number>();
   for (const [t, c] of df) idf.set(t, Math.log(1 + n / (1 + c)));
   // A query token absent from the corpus is treated as maximally rare.
-  return { idf, unseenIdf: Math.log(1 + n) };
+  return { idf, unseenIdf: Math.log(1 + n), documentFrequency: df, totalChunks: n };
 }
 
 function computeLexicalScore(
@@ -737,11 +749,23 @@ export async function retrieveRelevantChunks(
   const queryLower = searchText.toLowerCase();
   const queryTokens = tokenizeText(searchText);
   const chunkTokenSets = activeChunks.map((c) => new Set(tokenizeText(c.text || '')));
-  const { idf, unseenIdf } = buildIdfIndex(chunkTokenSets);
+  const { idf, unseenIdf, documentFrequency, totalChunks } = buildIdfIndex(chunkTokenSets);
 
   // The most distinctive words in the question (usually the drug name or the clinical term).
   // Without this, a page that repeats generic wording - "hypertension", "blood pressure",
   // "recommendations" - outranks the table row that actually holds the drug and its dose.
+  // Anchor terms are the question's words that are genuinely rare in this corpus - in practice
+  // the drug name or the specific clinical term ("hydrochlorothiazide", "orthostatic"). A page
+  // that repeats generic wording scores well on every other signal, so these terms are what
+  // separate the dosing table from the take-home-messages page.
+  const rareDocumentFrequency = Math.max(2, Math.round(totalChunks * 0.02));
+  const anchorTerms = queryTokens
+    // Latin script only: an Arabic word is "rare" in an English guideline corpus simply because
+    // the corpus is English, so it would anchor on the one Arabic document and nothing else.
+    .filter((token) => token.length >= 4 && /^[a-z][a-z0-9-]*$/.test(token))
+    .filter((token) => (documentFrequency.get(token) ?? 0) <= rareDocumentFrequency)
+    .sort((a, b) => (idf.get(b) ?? unseenIdf) - (idf.get(a) ?? unseenIdf))
+    .slice(0, 5);
   const distinctiveTerms = queryTokens
     .filter((token) => token.length >= 4 && !/^\d+$/.test(token))
     .map((token) => ({ token, weight: idf.get(token) ?? unseenIdf }))
@@ -778,13 +802,27 @@ export async function retrieveRelevantChunks(
         }
       }
     }
-    const specificityBoost = distinctiveTerms.length ? 0.12 * (specificityHits / distinctiveTerms.length) : 0;
+    let anchorHits = 0;
+    for (const anchor of anchorTerms) {
+      if (chunkTokenSets[i].has(anchor)) {
+        anchorHits += 1;
+        continue;
+      }
+      for (const candidate of chunkTokenSets[i]) {
+        if (candidate.length >= 4 && (candidate.includes(anchor) || anchor.includes(candidate))) {
+          anchorHits += 1;
+          break;
+        }
+      }
+    }
+    const anchorBoost = anchorTerms.length ? 0.3 * (anchorHits / anchorTerms.length) : 0;
+    const specificityBoost = distinctiveTerms.length ? 0.1 * (specificityHits / distinctiveTerms.length) : 0;
     // A question that asks for a dose should prefer the excerpt that carries a dose.
-    const shapeBoost = asksForDose && DOSE_PATTERN.test(chunkText) ? 0.08 : 0;
+    const shapeBoost = asksForDose && DOSE_PATTERN.test(chunkText) ? (anchorHits > 0 ? 0.28 : 0.08) : 0;
 
     const score = Math.max(
       0,
-      Math.min(1, (calibrated + clinicalBoost + specificityBoost + shapeBoost) * qualityMultiplier)
+      Math.min(1, (calibrated + clinicalBoost + anchorBoost + specificityBoost + shapeBoost) * qualityMultiplier)
     );
     return {
       id: chunk.id,
@@ -855,6 +893,44 @@ export async function retrieveRelevantChunks(
     perDocument.set(doc.sourceId, 1);
     perPage.set(pageKey(doc.best), 1);
     selected.push(doc.best);
+  }
+
+  // Anchor-page pass: the page that actually discusses the question's rarest term (the dosing
+  // table, the orthostatic-measurement section) must be in context, however well the document's
+  // front matter scores on generic wording. Density of the anchor term per page decides.
+  for (const anchor of anchorTerms.slice(0, 2)) {
+    const pageCounts = new Map<string, { count: number; best: ScoredChunk }>();
+    activeChunks.forEach((chunk, i) => {
+      const text = (chunk.text || '').toLowerCase();
+      let occurrences = 0;
+      let from = text.indexOf(anchor);
+      while (from !== -1 && occurrences < 20) {
+        occurrences += 1;
+        from = text.indexOf(anchor, from + anchor.length);
+      }
+      if (!occurrences) return;
+      const key = `${chunk.sourceId}#${chunk.pageNumber}`;
+      const entry = pageCounts.get(key);
+      if (!entry) {
+        pageCounts.set(key, { count: occurrences, best: scored[i] });
+      } else {
+        entry.count += occurrences;
+        if (scored[i].score > entry.best.score) entry.best = scored[i];
+      }
+    });
+    const anchorPages = Array.from(pageCounts.values())
+      .filter((entry) => entry.count >= 2 && entry.best.relevant && entry.best.score >= MIN_CHUNK_RELEVANCE)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 2);
+    for (const entry of anchorPages) {
+      if (selected.length >= topK) break;
+      if (used.has(entry.best.id)) continue;
+      if ((perPage.get(pageKey(entry.best)) || 0) >= MAX_CHUNKS_PER_PAGE) continue;
+      used.add(entry.best.id);
+      perDocument.set(entry.best.sourceId, (perDocument.get(entry.best.sourceId) || 0) + 1);
+      perPage.set(pageKey(entry.best), (perPage.get(pageKey(entry.best)) || 0) + 1);
+      selected.push(entry.best);
+    }
   }
 
   const includedDocuments = new Set(documents.map((doc) => doc.sourceId));
