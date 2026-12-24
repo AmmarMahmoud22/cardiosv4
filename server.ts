@@ -93,7 +93,9 @@ async function requireUser(req: express.Request, res: express.Response, next: ex
       return deny(res, 403, 'هذه الخدمة غير متاحة لحساب المريض.');
     }
     (req as any).uid = decoded.uid;
-    if (rateLimited(`ai:${decoded.uid}`, 20, 60_000)) {
+    // One question costs three authenticated calls (query expansion, embedding, answer), so the
+    // old 20-per-minute ceiling throttled a doctor asking only about six questions a minute.
+    if (rateLimited(`ai:${decoded.uid}`, 40, 60_000)) {
       return deny(res, 429, 'تم تجاوز حد الاستخدام. حاول بعد دقيقة.');
     }
     return next();
@@ -455,7 +457,7 @@ const EMERGENCY_SAFETY_LINE = `🚨 **تنبيه طارئ — احتمال حا�
 هذا تنبيه ثابت لأغراض السلامة ولا يغني عن الحكم الإكلينيكي للطبيب المعالج.`;
 
 const EMERGENCY_PATTERNS: RegExp[] = [
-  /ألم\s+(في\s+|ب)?ال?صدر/,
+  /(?:ألم|الم|وجع|أوجاع)[^\n]{0,20}(?:ال)?صدر/,
   /وجع\s+(في\s+)?(ال)?صدر/,
   /ضغط\s+على\s+الصدر/,
   /جلطة/,
@@ -477,9 +479,33 @@ const EMERGENCY_PATTERNS: RegExp[] = [
   /cardiogenic\s+shock/i,
 ];
 
+/**
+ * Words that place the emergency in the present: a patient describing symptoms now.
+ */
+const ACUTE_NOW_PATTERNS: RegExp[] = [
+  /(الآن|الان|حاليا|حالياً|منذ\s+\d+|يشكو|تشكو|بيشكو|بتشكو|أعاني|اعاني|عندي|عندنا|وصل|حضر|presenting|presents|presented|arrived|sudden|مفاجئ|فجأة|اشتباه|يشتبه|suspected|acute\s+onset)/i,
+];
+
+/**
+ * Words that make the question about something other than an emergency in progress: a past
+ * event, a protocol, a dose, a rehabilitation plan or a follow-up.
+ */
+const NON_ACUTE_CONTEXT_PATTERNS: RegExp[] = [
+  /(بعد|ما\s+بعد|post[- ]|history|تاريخ|سابق|سابقة|previous|prior|الجرعة|جرعة|dose|dosing|بروتوكول|protocol|إعادة\s+التأهيل|اعادة\s+التاهيل|rehabilitation|تأهيل|وقاية|prevention|متابعة|follow[- ]?up|أسباب|اسباب|causes|etiology|aetiology|differential)/i,
+];
+
+/**
+ * The fixed safety line belongs on a question that describes an emergency now, not on any
+ * question that happens to contain the word "infarction": it used to fire on "when can rehab
+ * start after a heart attack", on an aspirin loading dose and on post-arrest care.
+ */
 function isEmergencyPresentation(text: string): boolean {
   const t = String(text || '');
-  return EMERGENCY_PATTERNS.some((re) => re.test(t));
+  if (!EMERGENCY_PATTERNS.some((re) => re.test(t))) return false;
+  const acuteNow = ACUTE_NOW_PATTERNS.some((re) => re.test(t));
+  const nonAcute = NON_ACUTE_CONTEXT_PATTERNS.some((re) => re.test(t));
+  if (nonAcute && !acuteNow) return false;
+  return true;
 }
 
 app.post('/api/chat', requireUser, requireAiQuota, async (req, res) => {

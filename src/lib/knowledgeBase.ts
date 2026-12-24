@@ -158,8 +158,16 @@ function getChunkQualityMultiplier(text: string): number {
   const readableLetters = (trimmed.match(/[\p{L}\p{N}]/gu) || []).length / trimmed.length;
   const weirdChars = (trimmed.match(/[\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F]/g) || []).length;
 
+  // Reference lists are the worst offender for a drug-name query: every citation in the
+  // bibliography mentions the drug, so a references page outranks the dosing table that
+  // actually carries the dose.
+  const citationMarks = (trimmed.match(/\bet al\./gi) || []).length;
+  const yearRefs = (trimmed.match(/\((?:19|20)\d{2}\)|\b(?:19|20)\d{2}[;:]\d+/g) || []).length;
+  const numberedRefs = (trimmed.match(/\b\d{1,3}\.\s+[A-Z][A-Za-z-]+ [A-Z]{1,3}[,.]/g) || []).length;
+
   let multiplier = 1.0;
   if (isBoilerplate || dotLeaders >= 3) multiplier *= 0.4;
+  if (citationMarks >= 2 || yearRefs >= 3 || numberedRefs >= 2) multiplier *= 0.3;
   if (readableLetters < 0.5 || weirdChars > 2) multiplier *= 0.3;
   if (digitRatio > 0.35 && !/mmhg|mg\/dl|\bmg\b|%|egfr|hba1c|class\s+[i1-3]/i.test(lower)) multiplier *= 0.6;
   return multiplier;
@@ -687,6 +695,8 @@ interface ScoredChunk extends RetrievedChunk {
 export const DEFAULT_RETRIEVAL_TOP_K = 12;
 /** No single guideline may fill the whole context window. */
 const MAX_CHUNKS_PER_DOCUMENT = 5;
+/** Nor may one page: a dosing table is spread over several chunks of the same page. */
+const MAX_CHUNKS_PER_PAGE = 2;
 
 /**
  * Hybrid Semantic + Lexical Retrieval across uploaded Admin PDF/TXT sources, with per-document
@@ -729,17 +739,53 @@ export async function retrieveRelevantChunks(
   const chunkTokenSets = activeChunks.map((c) => new Set(tokenizeText(c.text || '')));
   const { idf, unseenIdf } = buildIdfIndex(chunkTokenSets);
 
+  // The most distinctive words in the question (usually the drug name or the clinical term).
+  // Without this, a page that repeats generic wording - "hypertension", "blood pressure",
+  // "recommendations" - outranks the table row that actually holds the drug and its dose.
+  const distinctiveTerms = queryTokens
+    .filter((token) => token.length >= 4 && !/^\d+$/.test(token))
+    .map((token) => ({ token, weight: idf.get(token) ?? unseenIdf }))
+    .sort((a, b) => b.weight - a.weight)
+    .slice(0, 6)
+    .map((entry) => entry.token);
+
+  const asksForDose = /(جرعه|جرعة|الجرعة|dose|dosing|dosage|how much|what dose)/i.test(queryLower);
+  const DOSE_PATTERN = /\b\d+(?:\.\d+)?\s*(?:-|–|to)?\s*\d*(?:\.\d+)?\s*(?:mg|mcg|µg|units?)\b/i;
+
   const scored: ScoredChunk[] = activeChunks.map((chunk, i) => {
+    const chunkText = chunk.text || '';
     const lexical = computeLexicalScore(queryTokens, chunkTokenSets[i], idf, unseenIdf);
     const semantic =
       queryEmbedding && Array.isArray(chunk.embedding) && chunk.embedding.length === queryEmbedding.length
         ? Math.max(0, cosineSimilarity(queryEmbedding, chunk.embedding))
         : null;
     const calibrated = calibrateScore(lexical, semantic);
-    const qualityMultiplier = getChunkQualityMultiplier(chunk.text || '');
-    const clinicalBoost =
-      lexical > 0.05 ? getClinicalRecommendationBoost(queryLower, String(chunk.text || '').toLowerCase()) : 0;
-    const score = Math.max(0, Math.min(1, (calibrated + clinicalBoost) * qualityMultiplier));
+    const qualityMultiplier = getChunkQualityMultiplier(chunkText);
+    const chunkLower = chunkText.toLowerCase();
+    const clinicalBoost = lexical > 0.05 ? getClinicalRecommendationBoost(queryLower, chunkLower) : 0;
+
+    // Specificity: how much of the question's distinctive vocabulary this excerpt carries.
+    let specificityHits = 0;
+    for (const term of distinctiveTerms) {
+      if (chunkTokenSets[i].has(term)) {
+        specificityHits += 1;
+        continue;
+      }
+      for (const candidate of chunkTokenSets[i]) {
+        if (candidate.length >= 4 && (candidate.includes(term) || term.includes(candidate))) {
+          specificityHits += 1;
+          break;
+        }
+      }
+    }
+    const specificityBoost = distinctiveTerms.length ? 0.12 * (specificityHits / distinctiveTerms.length) : 0;
+    // A question that asks for a dose should prefer the excerpt that carries a dose.
+    const shapeBoost = asksForDose && DOSE_PATTERN.test(chunkText) ? 0.08 : 0;
+
+    const score = Math.max(
+      0,
+      Math.min(1, (calibrated + clinicalBoost + specificityBoost + shapeBoost) * qualityMultiplier)
+    );
     return {
       id: chunk.id,
       sourceId: chunk.sourceId,
@@ -799,12 +845,15 @@ export async function retrieveRelevantChunks(
   const selected: ScoredChunk[] = [];
   const used = new Set<string>();
   const perDocument = new Map<string, number>();
+  const perPage = new Map<string, number>();
+  const pageKey = (chunk: ScoredChunk) => `${chunk.sourceId}#${chunk.pageNumber}`;
   const coverageSlots = Math.min(documents.length, Math.max(3, Math.ceil(topK * 0.6)));
 
   for (const doc of documents.slice(0, coverageSlots)) {
     if (used.has(doc.best.id)) continue;
     used.add(doc.best.id);
     perDocument.set(doc.sourceId, 1);
+    perPage.set(pageKey(doc.best), 1);
     selected.push(doc.best);
   }
 
@@ -815,8 +864,12 @@ export async function retrieveRelevantChunks(
   for (const chunk of remaining) {
     if (selected.length >= topK) break;
     if ((perDocument.get(chunk.sourceId) || 0) >= MAX_CHUNKS_PER_DOCUMENT) continue;
+    // Two excerpts per page: enough to cover a table split across chunks, without letting one
+    // dense page fill the whole context.
+    if ((perPage.get(pageKey(chunk)) || 0) >= MAX_CHUNKS_PER_PAGE) continue;
     used.add(chunk.id);
     perDocument.set(chunk.sourceId, (perDocument.get(chunk.sourceId) || 0) + 1);
+    perPage.set(pageKey(chunk), (perPage.get(pageKey(chunk)) || 0) + 1);
     selected.push(chunk);
   }
 
