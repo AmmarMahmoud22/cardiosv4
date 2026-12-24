@@ -895,33 +895,37 @@ export async function retrieveRelevantChunks(
     selected.push(doc.best);
   }
 
-  // Anchor-page pass: the page that actually discusses the question's rarest term (the dosing
+  // Anchor-page pass: the pages that actually discuss the question's rarest terms (the dosing
   // table, the orthostatic-measurement section) must be in context, however well the document's
-  // front matter scores on generic wording. Density of the anchor term per page decides.
-  for (const anchor of anchorTerms.slice(0, 2)) {
-    const pageCounts = new Map<string, { count: number; best: ScoredChunk }>();
-    activeChunks.forEach((chunk, i) => {
-      const text = (chunk.text || '').toLowerCase();
-      let occurrences = 0;
-      let from = text.indexOf(anchor);
-      while (from !== -1 && occurrences < 20) {
-        occurrences += 1;
-        from = text.indexOf(anchor, from + anchor.length);
-      }
-      if (!occurrences) return;
-      const key = `${chunk.sourceId}#${chunk.pageNumber}`;
-      const entry = pageCounts.get(key);
-      if (!entry) {
-        pageCounts.set(key, { count: occurrences, best: scored[i] });
-      } else {
-        entry.count += occurrences;
-        if (scored[i].score > entry.best.score) entry.best = scored[i];
-      }
-    });
-    const anchorPages = Array.from(pageCounts.values())
-      .filter((entry) => entry.count >= 2 && entry.best.relevant && entry.best.score >= MIN_CHUNK_RELEVANCE)
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 2);
+  // front matter scores on generic wording. Pages are ranked by how densely they use those terms,
+  // weighted by how rare each term is, so an obscure word cannot outrank the clinical term.
+  {
+    const pageScores = new Map<string, { weight: number; best: ScoredChunk }>();
+    for (const anchor of anchorTerms) {
+      const anchorWeight = idf.get(anchor) ?? unseenIdf;
+      activeChunks.forEach((chunk, i) => {
+        const text = (chunk.text || '').toLowerCase();
+        let occurrences = 0;
+        let from = text.indexOf(anchor);
+        while (from !== -1 && occurrences < 20) {
+          occurrences += 1;
+          from = text.indexOf(anchor, from + anchor.length);
+        }
+        if (!occurrences) return;
+        const key = `${chunk.sourceId}#${chunk.pageNumber}`;
+        const entry = pageScores.get(key);
+        if (!entry) {
+          pageScores.set(key, { weight: occurrences * anchorWeight, best: scored[i] });
+        } else {
+          entry.weight += occurrences * anchorWeight;
+          if (scored[i].score > entry.best.score) entry.best = scored[i];
+        }
+      });
+    }
+    const anchorPages = Array.from(pageScores.values())
+      .filter((entry) => entry.best.relevant && entry.best.score >= MIN_CHUNK_RELEVANCE)
+      .sort((a, b) => b.weight - a.weight)
+      .slice(0, 3);
     for (const entry of anchorPages) {
       if (selected.length >= topK) break;
       if (used.has(entry.best.id)) continue;
