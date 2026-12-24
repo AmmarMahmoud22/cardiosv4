@@ -34,6 +34,7 @@ import {
   getKnowledgeSettings,
   saveKnowledgeSettings,
   retrieveRelevantChunks,
+  DEFAULT_RETRIEVAL_TOP_K,
   DEFAULT_KNOWLEDGE_SETTINGS,
   IngestionProgress
 } from '../lib/knowledgeBase';
@@ -166,7 +167,7 @@ export default function AIKnowledgeBaseManager() {
     setTestResult(null);
 
     try {
-      const { chunks, activeSourceCount } = await retrieveRelevantChunks(q, 7);
+      const { chunks, activeSourceCount } = await retrieveRelevantChunks(q, DEFAULT_RETRIEVAL_TOP_K);
       const res = await authedFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

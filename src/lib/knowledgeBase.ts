@@ -83,7 +83,19 @@ const CARDIOLOGY_GLOSSARY: Array<[RegExp, string]> = [
   [/الم صدر|ألم صدر|ذبحه|ذبحة|جلطه|جلطة|شرايين|تاجي/i, 'chest pain angina ACS STEMI NSTEMI coronary artery disease'],
   [/ايكو|إيكو|موجات/i, 'echocardiography echocardiogram LVEF'],
   [/حامل|حمل/i, 'pregnancy pregnant teratogenic'],
-  [/جرعه|جرعة|الجرعة/i, 'dose dosing titration maximum']
+  [/جرعه|جرعة|الجرعة/i, 'dose dosing titration maximum'],
+  [/هيدروكلوروثيازيد|هيدروكلوروثيرازيد|HCTZ/i, 'hydrochlorothiazide chlorthalidone thiazide diuretic mg dose daily'],
+  [/سبيرونولاكتون|سبيرونولكتون|الداكتون/i, 'spironolactone mineralocorticoid receptor antagonist 12.5 25 50 mg resistant hypertension'],
+  [/بيتا|بيتا بلوكر/i, 'beta blocker bisoprolol metoprolol carvedilol atenolol first line'],
+  [/مقاوم|مقاومه|غير مستجيب/i, 'resistant uncontrolled apparent treatment resistant hypertension'],
+  [/وقوف|الوقوف|اورثوستاتيك/i, 'orthostatic standing position blood pressure measurement hypotension'],
+  [/صوديوم|الملح|ملح/i, 'sodium salt intake restriction 2300 1500 mg per day'],
+  [/تطعيم|تطعيمات|لقاح|لقاحات/i, 'vaccination influenza pneumococcal vaccine'],
+  [/وزن|الوزن|زياده الوزن/i, 'weight daily weighing fluid retention gain'],
+  [/سوائل|السوائل|شرب/i, 'fluid intake restriction litres per day'],
+  [/انعاش|إنعاش|ضغطات|عمق/i, 'CPR cardiopulmonary resuscitation chest compression depth rate 100 120 per minute'],
+  [/ادرينالين|أدرينالين/i, 'epinephrine adrenaline 1 mg every 3 to 5 minutes cardiac arrest'],
+  [/دعامه|دعامة|صفائح/i, 'stent PCI antiplatelet DAPT aspirin clopidogrel ticagrelor duration']
 ];
 
 function localExpandArabicCardiology(text: string): string {
@@ -107,19 +119,27 @@ function localExpandArabicCardiology(text: string): string {
 async function expandQueryToEnglish(text: string): Promise<string> {
   if (!/[\u0600-\u06FF]/.test(text)) return '';
   const localTerms = localExpandArabicCardiology(text);
-  try {
-    const res = await authedFetch('/api/ai/expand-query', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text })
-    });
-    if (!res.ok) return localTerms;
-    const data = await res.json();
-    const remote = typeof data.english === 'string' ? data.english.trim() : '';
-    return [remote, localTerms].filter(Boolean).join(' ').trim();
-  } catch {
-    return localTerms;
+  // The English expansion is what makes English guideline text findable from an Arabic
+  // question. One retry, because a single failed expansion used to leave the question
+  // matching nothing and the assistant refused a question the guideline answers.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await authedFetch('/api/ai/expand-query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const remote = typeof data.english === 'string' ? data.english.trim() : '';
+        if (remote) return [remote, localTerms].filter(Boolean).join(' ').trim();
+      }
+    } catch {
+      /* fall through to the retry, then the local glossary */
+    }
+    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 600));
   }
+  return localTerms;
 }
 
 /**
@@ -141,7 +161,7 @@ function getChunkQualityMultiplier(text: string): number {
   let multiplier = 1.0;
   if (isBoilerplate || dotLeaders >= 3) multiplier *= 0.4;
   if (readableLetters < 0.5 || weirdChars > 2) multiplier *= 0.3;
-  if (digitRatio > 0.35 && !/mmhg|mg\/dl|%|egfr|hba1c|class\s+[i1-3]/i.test(lower)) multiplier *= 0.6;
+  if (digitRatio > 0.35 && !/mmhg|mg\/dl|\bmg\b|%|egfr|hba1c|class\s+[i1-3]/i.test(lower)) multiplier *= 0.6;
   return multiplier;
 }
 
@@ -638,12 +658,44 @@ async function loadActiveKnowledgeData(): Promise<{
 }
 
 /**
- * Hybrid Semantic + Lexical Retrieval across uploaded Admin PDF/TXT sources.
- * Returns top-K most relevant excerpts with exact page numbers.
+ * Only part of the corpus carries embeddings (the heart-failure guide, the CPR highlights and
+ * most of the hypertension guideline were ingested without them). A weighted average of cosine
+ * and lexical score therefore ranks a lexical-only excerpt far below a semantic one even when it
+ * is the better match, and the old fixed threshold (0.28 whenever any embedding existed) dropped
+ * every lexical-only excerpt. Scores are calibrated per chunk instead: a semantic match keeps its
+ * hybrid score, a lexical-only match is mapped onto the same range.
+ */
+const LEXICAL_FULL_MATCH = 0.3;
+const LEXICAL_SCALE = 0.55;
+/** Below this calibrated score an excerpt is not worth showing the model at all. */
+const MIN_CHUNK_RELEVANCE = 0.18;
+/** A guideline below this relevance is not represented in the context. */
+const MIN_DOCUMENT_SCORE = 0.22;
+
+function calibrateScore(lexical: number, semantic: number | null): number {
+  if (semantic !== null) {
+    return Math.min(1, semantic * 0.65 + lexical * 0.35);
+  }
+  return Math.min(1, (lexical / LEXICAL_FULL_MATCH) * LEXICAL_SCALE);
+}
+
+interface ScoredChunk extends RetrievedChunk {
+  relevant: boolean;
+}
+
+/** Excerpts sent to the model per question. Twelve leaves room for every uploaded guideline. */
+export const DEFAULT_RETRIEVAL_TOP_K = 12;
+/** No single guideline may fill the whole context window. */
+const MAX_CHUNKS_PER_DOCUMENT = 5;
+
+/**
+ * Hybrid Semantic + Lexical Retrieval across uploaded Admin PDF/TXT sources, with per-document
+ * coverage: every guideline that is relevant to the question contributes at least one excerpt
+ * before the strongest excerpts overall are added.
  */
 export async function retrieveRelevantChunks(
   queryText: string,
-  topK = 7
+  topK = DEFAULT_RETRIEVAL_TOP_K
 ): Promise<{
   chunks: RetrievedChunk[];
   activeSourceCount: number;
@@ -663,10 +715,8 @@ export async function retrieveRelevantChunks(
     };
   }
 
-  // Compute query embedding if chunks have embeddings
   const chunksWithEmbeddings = activeChunks.some((c) => Array.isArray(c.embedding) && c.embedding.length > 0);
   let queryEmbedding: number[] | null = null;
-
   if (chunksWithEmbeddings) {
     const res = await fetchEmbeddings([englishQuery || queryText]);
     if (res && res[0]) {
@@ -679,53 +729,102 @@ export async function retrieveRelevantChunks(
   const chunkTokenSets = activeChunks.map((c) => new Set(tokenizeText(c.text || '')));
   const { idf, unseenIdf } = buildIdfIndex(chunkTokenSets);
 
-  const scored: RetrievedChunk[] = activeChunks.map((chunk, chunkIdx) => {
-    const chunkText = chunk.text || '';
-    const lexicalScore = computeLexicalScore(queryTokens, chunkTokenSets[chunkIdx], idf, unseenIdf);
-    let semanticScore = 0;
-
-    if (queryEmbedding && Array.isArray(chunk.embedding) && chunk.embedding.length === queryEmbedding.length) {
-      semanticScore = Math.max(0, cosineSimilarity(queryEmbedding, chunk.embedding));
-    }
-
-    // Hybrid blend balanced so exact drug names, BP targets, and interaction terms surface reliably,
-    // while penalizing TOC/references/corrupted PDF chunks and boosting recommendation paragraphs.
-    const baseScore =
-      queryEmbedding && Array.isArray(chunk.embedding) && chunk.embedding.length > 0
-        ? semanticScore * 0.65 + lexicalScore * 0.35
-        : lexicalScore;
-
-    const qualityMultiplier = getChunkQualityMultiplier(chunkText);
-    const clinicalBoost = lexicalScore > 0.05 ? getClinicalRecommendationBoost(queryLower, chunkText.toLowerCase()) : 0;
-    const finalScore = Math.max(0, Math.min(1, (baseScore + clinicalBoost) * qualityMultiplier));
-
+  const scored: ScoredChunk[] = activeChunks.map((chunk, i) => {
+    const lexical = computeLexicalScore(queryTokens, chunkTokenSets[i], idf, unseenIdf);
+    const semantic =
+      queryEmbedding && Array.isArray(chunk.embedding) && chunk.embedding.length === queryEmbedding.length
+        ? Math.max(0, cosineSimilarity(queryEmbedding, chunk.embedding))
+        : null;
+    const calibrated = calibrateScore(lexical, semantic);
+    const qualityMultiplier = getChunkQualityMultiplier(chunk.text || '');
+    const clinicalBoost =
+      lexical > 0.05 ? getClinicalRecommendationBoost(queryLower, String(chunk.text || '').toLowerCase()) : 0;
+    const score = Math.max(0, Math.min(1, (calibrated + clinicalBoost) * qualityMultiplier));
     return {
       id: chunk.id,
       sourceId: chunk.sourceId,
       sourceTitle: chunk.sourceTitle,
       pageNumber: chunk.pageNumber,
-      text: chunkText,
-      score: Number(finalScore.toFixed(4))
+      text: chunk.text || '',
+      score: Number(score.toFixed(4)),
+      relevant: score >= MIN_CHUNK_RELEVANCE
     };
   });
 
-  const hasAnyEmbeddings = Boolean(queryEmbedding);
-  const threshold = hasAnyEmbeddings ? 0.28 : 0.06;
-  let relevant = scored.filter((c) => c.score >= threshold);
-  relevant.sort((a, b) => b.score - a.score);
+  // Score each document as well as each excerpt, so one guideline cannot monopolise retrieval.
+  interface DocBucket {
+    sourceId: string;
+    sourceTitle: string;
+    best: ScoredChunk | null;
+    tokens: Set<string>;
+  }
+  const buckets = new Map<string, DocBucket>();
+  activeChunks.forEach((chunk, i) => {
+    let bucket = buckets.get(chunk.sourceId);
+    if (!bucket) {
+      bucket = { sourceId: chunk.sourceId, sourceTitle: chunk.sourceTitle, best: null, tokens: new Set<string>() };
+      buckets.set(chunk.sourceId, bucket);
+    }
+    for (const token of chunkTokenSets[i]) bucket.tokens.add(token);
+    if (!bucket.best || scored[i].score > bucket.best.score) bucket.best = scored[i];
+  });
 
-  if (relevant.length === 0) {
-    relevant = scored
-      .filter((c) => c.score >= (hasAnyEmbeddings ? 0.2 : 0.04) && getChunkQualityMultiplier(c.text) >= 0.6)
-      .sort((a, b) => b.score - a.score);
+  const documents = Array.from(buckets.values())
+    .filter((bucket) => bucket.best && bucket.best.relevant)
+    .map((bucket) => {
+      const best = bucket.best as ScoredChunk;
+      const titleTokens = new Set(tokenizeText(bucket.sourceTitle || ''));
+      const titleHit = queryTokens.some((t) => t.length >= 4 && titleTokens.has(t)) ? 0.08 : 0;
+      let matched = 0;
+      let total = 0;
+      for (const token of queryTokens) {
+        const weight = idf.get(token) ?? unseenIdf;
+        total += weight;
+        if (bucket.tokens.has(token)) matched += weight;
+      }
+      // Query-term coverage is computed the same way for every guideline, embedded or not, so it
+      // is what makes a document's own relevance comparable across the corpus.
+      const coverage = total > 0 ? matched / total : 0;
+      return { sourceId: bucket.sourceId, sourceTitle: bucket.sourceTitle, best, coverage, titleHit };
+    })
+    .map((doc) => ({
+      ...doc,
+      docScore: Number((doc.coverage * 0.65 + doc.best.score * 0.35 + doc.titleHit).toFixed(4))
+    }))
+    .sort((a, b) => b.docScore - a.docScore)
+    .filter((doc, _index, all) => doc.docScore >= Math.max(MIN_DOCUMENT_SCORE, (all[0]?.docScore || 0) * 0.45));
+
+  // Coverage pass: one excerpt from every relevant guideline (up to ~60% of the budget),
+  // then a depth pass with the strongest remaining excerpts overall.
+  const selected: ScoredChunk[] = [];
+  const used = new Set<string>();
+  const perDocument = new Map<string, number>();
+  const coverageSlots = Math.min(documents.length, Math.max(3, Math.ceil(topK * 0.6)));
+
+  for (const doc of documents.slice(0, coverageSlots)) {
+    if (used.has(doc.best.id)) continue;
+    used.add(doc.best.id);
+    perDocument.set(doc.sourceId, 1);
+    selected.push(doc.best);
   }
 
+  const includedDocuments = new Set(documents.map((doc) => doc.sourceId));
+  const remaining = scored
+    .filter((chunk) => chunk.relevant && includedDocuments.has(chunk.sourceId) && !used.has(chunk.id))
+    .sort((a, b) => b.score - a.score);
+  for (const chunk of remaining) {
+    if (selected.length >= topK) break;
+    if ((perDocument.get(chunk.sourceId) || 0) >= MAX_CHUNKS_PER_DOCUMENT) continue;
+    used.add(chunk.id);
+    perDocument.set(chunk.sourceId, (perDocument.get(chunk.sourceId) || 0) + 1);
+    selected.push(chunk);
+  }
+
+  selected.sort((a, b) => b.score - a.score);
+
   return {
-    chunks: relevant.slice(0, topK),
+    chunks: selected.map(({ relevant: _relevant, ...chunk }) => chunk),
     activeSourceCount: activeSources.length,
     totalChunkCount: activeChunks.length
   };
 }
-
-
-

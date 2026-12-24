@@ -188,6 +188,11 @@ async function requireAiQuota(req: express.Request, res: express.Response, next:
   }
 }
 
+/** Shown when every model attempt fails: plain words, never machine text or a PDF dump. */
+const AI_ANSWER_UNAVAILABLE_MESSAGE =
+  '⚠️ الإجابة غير متاحة الآن: لم يستجب محرك الذكاء الاصطناعي بعد عدة محاولات، ولم يتم إنشاء أي تحليل أو توصية. ' +
+  'أعد إرسال السؤال بعد لحظات، أو راجع المرجع الطبي المرفوع مباشرة.';
+
 const AI_UNAVAILABLE_MESSAGE =
   '⚠️ خدمة الذكاء الاصطناعي غير متاحة حالياً. لم يتم إنشاء أي تحليل أو توصية. ' +
   'راجع بيانات المريض والمراجع الطبية مباشرة، وأعد المحاولة لاحقاً.';
@@ -398,24 +403,40 @@ app.post('/api/ai/expand-query', requireUser, async (req, res) => {
   const text = String((req.body as any)?.text || '').slice(0, 600);
   if (!text.trim()) return res.status(400).json({ error: 'text is required' });
   if (!getApiKey()) return res.status(503).json({ error: 'GEMINI_API_KEY is not configured on server' });
-  try {
-    const response = (await Promise.race([
-      getAiClient().models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents:
-          'Translate this clinical question to English and add 10 to 15 related English cardiology guideline keywords ' +
-          '(synonyms, standard terms, thresholds, drug classes). Output ONE line of plain text only: the English translation ' +
-          'followed by the keywords separated by spaces. Do not answer the question.\n\nQuestion: ' + text,
-        config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
-      }),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Timeout')), 8000)),
-    ])) as any;
-    const english = String(response.text || '').replace(/\s+/g, ' ').trim().slice(0, 600);
-    res.json({ english });
-  } catch (err: any) {
-    console.warn('expand-query failed:', err?.message || err);
-    res.status(503).json({ error: 'expand failed' });
+  const prompt =
+    'Translate this clinical question to English and add 10 to 15 related English cardiology guideline keywords ' +
+    '(synonyms, standard terms, thresholds, drug classes). Output ONE line of plain text only: the English translation ' +
+    'followed by the keywords separated by spaces. Do not answer the question.\n\nQuestion: ' + text;
+
+  // This call is what makes an Arabic question findable in English guideline text, so it must
+  // not depend on a single model: when the primary model was unavailable every Arabic question
+  // retrieved nothing and the assistant refused questions the guideline answers.
+  const attempts: { model: string; thinkingLevel: any; timeoutMs: number }[] = [
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 9000 },
+    { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 8000 },
+  ];
+
+  for (const attempt of attempts) {
+    try {
+      const response = (await Promise.race([
+        getAiClient().models.generateContent({
+          model: attempt.model,
+          contents: prompt,
+          config: { thinkingConfig: { thinkingLevel: attempt.thinkingLevel } },
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error(`${attempt.model} timeout`)), attempt.timeoutMs)
+        ),
+      ])) as any;
+      const english = String(response.text || '').replace(/\s+/g, ' ').trim().slice(0, 600);
+      if (english) {
+        return res.json({ english, model: attempt.model });
+      }
+    } catch (err: any) {
+      console.warn('expand-query attempt failed:', attempt.model, err?.message || err);
+    }
   }
+  res.status(503).json({ error: 'expand failed' });
 });
 
 /**
@@ -642,32 +663,49 @@ ${sourcesContextBlock}
       },
     };
 
-    let response: any;
-    try {
-      response = await Promise.race([
-        getAiClient().models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: contents,
-          config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            ...responseSchemaConfig,
-          },
-        }),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Primary model timeout')), 14000)),
-      ]);
-    } catch (primaryErr: any) {
-      console.warn('Primary gemini-4-hydrogen fallback to gemini-3.1-flash-lite:', primaryErr?.message || primaryErr);
-      response = await Promise.race([
-        getAiClient().models.generateContent({
-          model: 'gemini-3.1-flash-lite',
-          contents: contents,
-          config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-            ...responseSchemaConfig,
-          },
-        }),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Secondary model timeout')), 14000)),
-      ]);
+    // Two attempts per model. A single transient failure used to drop the request into an
+    // extractive fallback that printed raw PDF text at the doctor; now it retries, and if
+    // everything fails the caller gets a plain "answer unavailable" message instead.
+    const attempts: { model: string; thinkingLevel: any; timeoutMs: number }[] = [
+      { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 12000 },
+      { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 10000 },
+      { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 12000 },
+      { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 10000 },
+    ];
+
+    let response: any = null;
+    let lastModelError: any = null;
+    for (const attempt of attempts) {
+      try {
+        response = await Promise.race([
+          getAiClient().models.generateContent({
+            model: attempt.model,
+            contents: contents,
+            config: {
+              thinkingConfig: { thinkingLevel: attempt.thinkingLevel },
+              ...responseSchemaConfig,
+            },
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error(`${attempt.model} timeout`)), attempt.timeoutMs)
+          ),
+        ]);
+        if (response && String(response.text || '').trim()) break;
+      } catch (modelErr: any) {
+        lastModelError = modelErr;
+        console.warn('AI attempt failed:', attempt.model, modelErr?.message || modelErr);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+    }
+
+    if (!response || !String(response.text || '').trim()) {
+      console.warn('All AI attempts failed:', lastModelError?.message || lastModelError);
+      return res.status(503).json({
+        response: withSafety(AI_ANSWER_UNAVAILABLE_MESSAGE),
+        citations: [],
+        refused: true,
+        unavailable: true,
+      });
     }
 
     const rawText = (response.text || '').trim();
@@ -699,83 +737,14 @@ ${sourcesContextBlock}
     });
   } catch (e: any) {
     console.warn('Chat error:', e?.message || e);
-    if (strictKnowledge) {
-      // Deterministic grounded extractive fallback if upstream LLM times out
-      const stopWords = new Set([
-        'في', 'من', 'عن', 'على', 'علي', 'إلى', 'الي', 'او', 'أو', 'ان', 'إن', 'هل', 'ما', 'هو', 'هي', 'كم', 'كيف', 'هذا', 'هذه', 'ذلك', 'مع', 'بين',
-        'the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'were', 'what', 'how', 'when', 'can', 'not',
-      ]);
-      const qLower = String(message || '').toLowerCase();
-      const qWords = Array.from(
-        new Set(
-          qLower
-            .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-            .split(/\s+/)
-            .filter((w) => w.length >= 3 && !stopWords.has(w))
-        )
-      );
-
-      const isCleanChunk = (raw: string): boolean => {
-        const text = raw.trim();
-        if (text.length < 50) return false;
-        const readableRatio = (text.match(/[\p{L}\p{N}\s.,;:()/%+-]/gu) || []).length / text.length;
-        if (readableRatio < 0.85) return false;
-        const weirdGlyphs = (text.match(/[\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F]/g) || []).length;
-        if (weirdGlyphs > 0) return false;
-        if (/(table of contents|list of abbreviations|acknowledgements?|\.{5,})/i.test(text)) return false;
-        // Reject PDFs with garbled reversed/broken Arabic presentation characters mixed randomly
-        const arabicPresentation = (text.match(/[\uFB50-\uFDFF\uFE70-\uFEFF]/g) || []).length;
-        if (arabicPresentation > 3) return false;
-        return true;
-      };
-
-      const ranked = validChunks
-        .map((c: any) => {
-          const text = String(c.text || '');
-          if (!isCleanChunk(text)) return { chunk: c, matches: 0, exactEnglish: false };
-          const txt = text.toLowerCase();
-          let matches = 0;
-          let exactEnglish = false;
-          for (const w of qWords) {
-            if (txt.includes(w)) {
-              matches += 1;
-              if (/^[a-z0-9]{4,}$/.test(w)) exactEnglish = true;
-            }
-          }
-          return { chunk: c, matches, exactEnglish };
-        })
-        .filter((item: any) =>
-          qWords.length >= 2 ? item.matches >= 2 || item.exactEnglish : item.matches >= 1
-        )
-        .sort((a: any, b: any) => b.matches - a.matches);
-
-      if (ranked.length === 0) {
-        return res.json({
-          response: withSafety(
-            'عذراً، تعذّر صياغة إجابة كاملة الآن بسبب ضغط مؤقت على خدمة الذكاء الاصطناعي، ولم يتوفر مقتطف نصي مطابق بدقة كافية من المراجع المرفوعة. يرجى إعادة المحاولة بعد لحظات.'
-          ),
-          citations: [],
-          refused: false,
-        });
-      }
-
-      const top = ranked[0].chunk;
-      const snippet = String(top.text || '').replace(/\s+/g, ' ').trim().slice(0, 480);
-      return res.json({
-        response: withSafety(
-          `📄 **مقتطف مباشر من المرجع المعتمد (المصدر: ${top.sourceTitle} — صفحة ${top.pageNumber}):**\n\n"${snippet}${String(top.text || '').length > 480 ? '...' : ''}"\n\n_(ملاحظة: تعذر التلخيص الذكي مؤقتاً؛ يمكنك إعادة إرسال السؤال بعد لحظات للحصول على شرح سريري مرتب بالعربية.)_`
-        ),
-        citations: [
-          {
-            sourceTitle: top.sourceTitle,
-            pageNumber: Number(top.pageNumber) || 1,
-            quote: snippet.slice(0, 240),
-          },
-        ],
-        refused: false,
-      });
-    }
-    return res.status(503).json({ response: AI_UNAVAILABLE_MESSAGE, citations: [], refused: true });
+    // Never dump raw excerpt text or a bare "service busy" line: say plainly that the
+    // answer is unavailable, and let the doctor retry.
+    return res.status(503).json({
+      response: withSafety(AI_ANSWER_UNAVAILABLE_MESSAGE),
+      citations: [],
+      refused: true,
+      unavailable: true,
+    });
   }
 });
 

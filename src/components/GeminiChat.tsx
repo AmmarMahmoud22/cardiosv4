@@ -20,6 +20,7 @@ import {
 import { CitationEvidence, KnowledgeSettings, KnowledgeSource } from '../types/knowledge';
 import {
   retrieveRelevantChunks,
+  DEFAULT_RETRIEVAL_TOP_K,
   getKnowledgeSettings,
   subscribeToKnowledgeSources,
   DEFAULT_KNOWLEDGE_SETTINGS
@@ -175,7 +176,7 @@ export default function GeminiChat({
     try {
       // Retrieve top relevant page excerpts from uploaded Admin PDF/TXT sources
       const [retrievalResult, latestSettings] = await Promise.all([
-        retrieveRelevantChunks(messageContent, 7),
+        retrieveRelevantChunks(messageContent, DEFAULT_RETRIEVAL_TOP_K),
         getKnowledgeSettings()
       ]);
 
