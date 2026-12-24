@@ -759,7 +759,13 @@ export async function retrieveRelevantChunks(
   // that repeats generic wording scores well on every other signal, so these terms are what
   // separate the dosing table from the take-home-messages page.
   const rareDocumentFrequency = Math.max(2, Math.round(totalChunks * 0.02));
-  const anchorTerms = queryTokens
+  // Anchors come from the question itself - the user's own wording plus the opening words of the
+  // English translation - not from the keyword list appended to it, whose incidental rare words
+  // ("sphygmomanometer", "tilt") would otherwise displace the concept the question is about.
+  const coreTokens = tokenizeText(
+    `${queryText} ${String(englishQuery || '').split(/\s+/).slice(0, 12).join(' ')}`
+  );
+  const anchorTerms = coreTokens
     // Latin script only: an Arabic word is "rare" in an English guideline corpus simply because
     // the corpus is English, so it would anchor on the one Arabic document and nothing else.
     .filter((token) => token.length >= 4 && /^[a-z][a-z0-9-]*$/.test(token))
