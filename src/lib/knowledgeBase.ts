@@ -759,19 +759,15 @@ export async function retrieveRelevantChunks(
   // that repeats generic wording scores well on every other signal, so these terms are what
   // separate the dosing table from the take-home-messages page.
   const rareDocumentFrequency = Math.max(2, Math.round(totalChunks * 0.02));
-  // Anchors come from the question itself - the user's own wording plus the opening words of the
-  // English translation - not from the keyword list appended to it, whose incidental rare words
-  // ("sphygmomanometer", "tilt") would otherwise displace the concept the question is about.
-  const coreTokens = tokenizeText(
-    `${queryText} ${String(englishQuery || '').split(/\s+/).slice(0, 12).join(' ')}`
-  );
-  const anchorTerms = coreTokens
+  // Anchors are every rare word in the search text (question plus its English expansion). The
+  // page pass weights them by rarity, so an incidental rare word cannot outrank the concept.
+  const anchorTerms = queryTokens
     // Latin script only: an Arabic word is "rare" in an English guideline corpus simply because
     // the corpus is English, so it would anchor on the one Arabic document and nothing else.
     .filter((token) => token.length >= 4 && /^[a-z][a-z0-9-]*$/.test(token))
     .filter((token) => (documentFrequency.get(token) ?? 0) <= rareDocumentFrequency)
     .sort((a, b) => (idf.get(b) ?? unseenIdf) - (idf.get(a) ?? unseenIdf))
-    .slice(0, 5);
+    .slice(0, 12);
   const distinctiveTerms = queryTokens
     .filter((token) => token.length >= 4 && !/^\d+$/.test(token))
     .map((token) => ({ token, weight: idf.get(token) ?? unseenIdf }))
