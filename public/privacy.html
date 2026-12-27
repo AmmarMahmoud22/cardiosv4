@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="theme-color" content="#047857" />
+<title>Cardios Privacy Policy</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg" />
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f8fafc; color: #0f172a; font-family: "IBM Plex Sans Arabic", -apple-system, "Segoe UI", Roboto, Arial, sans-serif; line-height: 1.65; }
+  header { background: #047857; color: #fff; padding: 28px 20px; }
+  header .wrap { max-width: 780px; margin: 0 auto; display: flex; align-items: center; gap: 14px; }
+  header img { width: 40px; height: 40px; border-radius: 10px; background: rgba(255,255,255,.12); }
+  header h1 { font-size: 22px; margin: 0; font-weight: 700; }
+  header p { margin: 2px 0 0; font-size: 13px; opacity: .85; }
+  main { max-width: 780px; margin: 0 auto; padding: 28px 20px 64px; }
+  section { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 22px 24px; margin-bottom: 16px; }
+  h2 { font-size: 16px; margin: 0 0 10px; color: #065f46; }
+  p, li { font-size: 14.5px; }
+  p { margin: 0 0 10px; }
+  p:last-child { margin-bottom: 0; }
+  .meta { font-size: 13px; color: #475569; }
+  a { color: #047857; }
+  footer { max-width: 780px; margin: 0 auto; padding: 0 20px 48px; font-size: 12.5px; color: #64748b; }
+  @media (max-width: 520px) { section { padding: 18px 16px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <img src="/pwa-192x192.png" alt="Cardios" />
+    <div>
+      <h1>Cardios Privacy Policy</h1>
+      <p>Effective 27 December 2026 &middot; Last updated 27 December 2026</p>
+    </div>
+  </div>
+</header>
+<main>
+  <section>
+    <p>Cardios is a cardiology practice-management and clinical-records platform for clinics and laboratories, with separate portals for doctors and clinic staff, laboratories, patients (through a patient QR card), and the platform administrator. This policy explains what the platform stores, where it is stored, and how to have it deleted.</p>
+    <p class="meta">Contact: <a href="mailto:12345865amar@gmail.com">12345865amar@gmail.com</a></p>
+  </section>
+
+  <section>
+    <h2>1. Information the platform stores</h2>
+    <p><strong>Account information.</strong> Name, email address, role (doctor, clinic staff, laboratory, administrator), and the clinic or laboratory the account belongs to. Passwords are handled by Firebase Authentication (Google) and are never stored by Cardios.</p>
+    <p><strong>Clinic and staff records.</strong> Clinic name, clinic code, working schedules, staff accounts, and subscription status.</p>
+    <p><strong>Patient records created by the clinic.</strong> Patient name, date of birth or age, phone number, diagnosis, clinical notes, blood pressure and heart-rate readings, medications and prescriptions, laboratory orders and results, echocardiography and cardiology reports, appointments, and the invoices and payment records the clinic keeps.</p>
+    <p><strong>Files the clinic uploads to a patient file.</strong> ECG and imaging images (JPG, PNG, WebP) and PDF documents, stored in compressed form inside the patient's record.</p>
+    <p><strong>Messages.</strong> Messages exchanged between the clinic and its patients inside the app.</p>
+    <p><strong>Patient card access.</strong> A card token that lets a patient open their own record with the QR card the clinic issues. The token is stored so the card keeps working.</p>
+    <p><strong>Usage records.</strong> First-party events such as visits, sign-ups, approvals, error reports, and a system activity log of actions taken in the app, with device type and timestamps. Cardios uses no advertising trackers and no third-party analytics.</p>
+  </section>
+
+  <section>
+    <h2>2. Where the data is stored</h2>
+    <p>Application data is stored in Google Cloud Firestore and accounts are managed with Firebase Authentication, both in Google's data centres on the Google Cloud project that hosts Cardios. The web application is served by Vercel. Nothing is stored on the patient's or doctor's device beyond the browser session and the offline app cache described below.</p>
+  </section>
+
+  <section>
+    <h2>3. The AI assistant and Google Gemini</h2>
+    <p>When a doctor asks the built-in clinical assistant a question, Cardios sends that question to Google's Gemini API together with the relevant patient context (patient name, patient ID, age or date of birth, diagnosis, recent blood-pressure and heart-rate readings, active medications, recent laboratory results, and the echocardiography summary) and excerpts from the reference guidelines the clinic has approved. The answer is returned to the doctor inside the app. Answers are decision support only: they are not a diagnosis and must be checked by the treating doctor.</p>
+  </section>
+
+  <section>
+    <h2>4. What we never do</h2>
+    <p>We do not sell personal data. We do not use patient or clinic data for advertising. We do not share it with third parties except the service providers that run the platform (Google Cloud and Firebase, Google Gemini, Vercel), a laboratory that receives the test order the clinic sends it, and cases where the law requires disclosure.</p>
+  </section>
+
+  <section>
+    <h2>5. Who can see a record</h2>
+    <p>Access is limited by Firebase security rules to the signed-in account's own clinic or laboratory, and to the patient's own record when signed in with their card. The platform administrator can see account and system information in order to approve clinics and keep the service running.</p>
+  </section>
+
+  <section>
+    <h2>6. Retention and deletion</h2>
+    <p>Records are kept while the clinic account is active. A clinic administrator can delete patient records and accounts from the administration screens. A patient or a clinic can also ask for deletion by writing to <a href="mailto:12345865amar@gmail.com">12345865amar@gmail.com</a>; we delete the data within 30 days, except records the clinic is required to keep by law.</p>
+  </section>
+
+  <section>
+    <h2>7. Security</h2>
+    <p>The service runs over HTTPS. Accounts are authenticated with Firebase Authentication, access to data is restricted by Firestore security rules, and API keys for the AI service are held on the server and never sent to the browser. No system is perfectly secure, but access is limited to what each role needs.</p>
+  </section>
+
+  <section>
+    <h2>8. Cookies and local storage</h2>
+    <p>The app stores the sign-in session, the chosen language, the "remember me" choice, and an offline cache of the app itself in the browser. There are no advertising cookies.</p>
+  </section>
+
+  <section>
+    <h2>9. Children</h2>
+    <p>Cardios is used by clinics and laboratories. A clinic may create a record for a patient under 18; those records are created and managed by the clinic. Accounts are intended for adults working at a clinic or laboratory.</p>
+  </section>
+
+  <section>
+    <h2>10. Changes</h2>
+    <p>If this policy changes, the new version is published on this page with a new effective date.</p>
+  </section>
+
+  <section>
+    <h2>11. Contact</h2>
+    <p>Questions about this policy or about your data: <a href="mailto:12345865amar@gmail.com">12345865amar@gmail.com</a>.</p>
+  </section>
+</main>
+<footer>Cardios &middot; <a href="/terms.html">Terms of Service</a></footer>
+</body>
+</html>
