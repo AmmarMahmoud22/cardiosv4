@@ -423,6 +423,19 @@ export default function AuthModal({
           return;
         }
 
+        // A clinic record found only by email is keyed to something other than this
+        // login (older admin-created records used doc-##### ids). The security rules
+        // compare doctorId with the signed-in uid, so that clinic could never read
+        // its patients or save anything: stop here instead of opening it.
+        if (selectedRole === 'doctor' && resolvedDocId !== credUid) {
+          await signOut(auth).catch(() => {});
+          setError(
+            'سجل هذه العيادة غير مرتبط بحساب الدخول، لذلك لا يمكن فتح المرضى أو الحفظ. اطلب من الدعم ربط السجل بحسابك.'
+          );
+          setLoading(false);
+          return;
+        }
+
         const d = snap.data() as any;
         resolvedName = d.name || resolvedName || (selectedRole === 'doctor' ? 'الطبيب' : 'معمل التحاليل');
         if (d.status === 'pending') {

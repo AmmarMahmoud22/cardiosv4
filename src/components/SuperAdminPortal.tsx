@@ -19,7 +19,8 @@ import {
   db,
   googleProvider,
   BOOTSTRAP_ADMIN_EMAIL,
-  sendCardiosPasswordResetEmail
+  sendCardiosPasswordResetEmail,
+  createSecondaryAuthUser
 } from '../lib/firebase';
 import { Plan, DoctorWithSubscription, LabWithStats } from '../types/subscription';
 import { SEED_PLANS } from '../lib/seed';
@@ -189,6 +190,7 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
     planId: 'plan-pro',
     phone: '',
     email: '',
+    password: '',
     medicalLicenseNumber: '',
     aiQuotaLimit: 600,
     maxPatientsLimit: 250
@@ -767,10 +769,32 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
       showToast('يرجى كتابة اسم الطبيب واسم العيادة');
       return;
     }
+    const loginEmail = newDocForm.email.trim().toLowerCase();
+    if (!loginEmail || !newDocForm.password || newDocForm.password.length < 6) {
+      showToast('يرجى كتابة بريد الطبيب وكلمة مرور من 6 أحرف على الأقل لإنشاء حساب الدخول');
+      return;
+    }
 
     const cCode = newDocForm.clinicCode || `CLINIC-${Date.now().toString().slice(-4)}`;
-    const newDocId = `doc-${Date.now().toString().slice(-5)}`;
     const chosenPlan = plans.find(p => p.id === newDocForm.planId);
+
+    // The clinic record id must be the doctor's Firebase Auth uid: every security
+    // rule compares doctorId with request.auth.uid, so a record keyed by anything
+    // else can never read its patients or save. Create the login first, on a
+    // secondary app so the signed-in admin stays signed in, then key the record
+    // to that uid.
+    let newDocId = '';
+    try {
+      newDocId = await createSecondaryAuthUser(loginEmail, newDocForm.password, newDocForm.name);
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      showToast(
+        code === 'auth/email-already-in-use'
+          ? 'هذا البريد له حساب دخول بالفعل. اطلب من الطبيب تسجيل عيادته بنفسه أو استخدم بريداً آخر.'
+          : `تعذر إنشاء حساب الدخول للطبيب (${code || 'خطأ غير معروف'})`
+      );
+      return;
+    }
 
     const newDoctorObj: DoctorWithSubscription = {
       id: newDocId,
@@ -787,7 +811,7 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
       maxPatientsLimit: Number(newDocForm.maxPatientsLimit),
       isAiBlocked: false,
       phone: newDocForm.phone || '',
-      email: newDocForm.email || '',
+      email: loginEmail,
       medicalLicenseNumber: newDocForm.medicalLicenseNumber || `EGY-MED-${Date.now().toString().slice(-5)}`,
       verificationStatus: 'verified',
       patientCount: 0,
@@ -828,11 +852,12 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
         planId: 'plan-pro',
         phone: '',
         email: '',
+        password: '',
         medicalLicenseNumber: '',
         aiQuotaLimit: 600,
         maxPatientsLimit: 250
       });
-      showToast(`✓ تم إضافة واعتماد عيادة ${newDoctorObj.name} بنجاح`);
+      showToast(`✓ تم إضافة واعتماد عيادة ${newDoctorObj.name} بنجاح، وحساب الدخول جاهز على ${loginEmail}`);
       trackClinicApproval(newDoctorObj.name, newDoctorObj.clinicCode, chosenPlan?.name || 'باقة العيادة').catch(console.warn);
     } catch (err) {
       console.error('Error adding doctor:', err);
@@ -2198,14 +2223,29 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
                 </div>
 
                 <div>
-                  <label className="block text-slate-700 font-bold mb-1">البريد الإلكتروني:</label>
+                  <label className="block text-slate-700 font-bold mb-1">البريد الإلكتروني (حساب الدخول):</label>
                   <input
                     type="email"
+                    required
                     placeholder="doctor@cardios.eg"
                     value={newDocForm.email}
                     onChange={(e) => setNewDocForm({ ...newDocForm, email: e.target.value })}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-teal-500 shadow-xs"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">كلمة مرور الدخول (6 أحرف على الأقل):</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    placeholder="••••••••"
+                    value={newDocForm.password}
+                    onChange={(e) => setNewDocForm({ ...newDocForm, password: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-teal-500 shadow-xs"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">سلّمها للطبيب، ويستطيع تغييرها من «نسيت كلمة المرور».</p>
                 </div>
               </div>
 
