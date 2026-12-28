@@ -87,12 +87,36 @@ export default function Dashboard({
   const [clinicLogoIcon, setClinicLogoIcon] = useState<string>('HeartPulse');
   const [staffUids, setStaffUids] = useState<string[]>([]);
   const [authUid, setAuthUid] = useState<string>(() => auth.currentUser?.uid || '');
+  const [authRole, setAuthRole] = useState<string>('');
   const [authReady, setAuthReady] = useState<boolean>(false);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (u) => { setAuthUid(u?.uid || ''); setAuthReady(true); });
+    const unsub = onAuthStateChanged(auth, async (u) => {
+      setAuthUid(u?.uid || '');
+      let role = '';
+      if (u) {
+        try {
+          const token = await u.getIdTokenResult();
+          role = String((token.claims as any)?.role || '');
+        } catch {
+          role = '';
+        }
+      }
+      setAuthRole(role);
+      setAuthReady(true);
+    });
     return () => unsub();
   }, []);
+
+  // The clinic dashboard is restored from the saved profile, but Firestore decides
+  // every read and write from the browser's current Firebase sign-in. When the two
+  // disagree (a patient card session, an admin, a lab, or an expired session in the
+  // same browser), the clinic opens empty and every save is rejected. Say so plainly
+  // and offer a fresh sign-in instead of showing a silent empty clinic.
+  const sessionMismatch =
+    authReady &&
+    !!currentDoctorId &&
+    (!authUid || authRole === 'patient' || (!isReceptionist && authUid !== currentDoctorId));
 
   const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'patients' | 'reports' | 'messages' | 'calendar' | 'analytics' | 'cashbox' | 'patientPortal'>('patients');
@@ -408,6 +432,51 @@ export default function Dashboard({
               className="w-full py-3 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl transition-all shadow-sm"
             >
               العودة والخروج
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // 2b. Sign-in / clinic mismatch screen
+  if (sessionMismatch) {
+    const mismatchDetail = !authUid
+      ? 'انتهت جلسة الدخول أو أُغلقت من هذا المتصفح.'
+      : authRole === 'patient'
+      ? 'هذا المتصفح مسجّل الدخول حالياً بجلسة مريض (كارت المتابعة)، وليس بحساب الطبيب.'
+      : 'هذا المتصفح مسجّل الدخول بحساب آخر غير حساب العيادة المعروضة.';
+    return (
+      <div className="fixed inset-0 z-50 bg-slate-900/90 backdrop-blur-md flex items-center justify-center p-4 font-sans text-slate-800" dir="rtl">
+        <div className="bg-white border border-rose-200 max-w-lg w-full rounded-3xl p-8 shadow-2xl relative overflow-hidden text-center space-y-5">
+          <div className="w-16 h-16 rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center mx-auto border border-rose-200">
+            <ShieldAlert size={36} />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-xl font-black text-slate-900">يجب تسجيل الدخول من جديد</h2>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {mismatchDetail} لذلك لا يمكن عرض مرضى عيادة{' '}
+              <span className="font-bold text-slate-900">{currentClinicName}</span> ولا حفظ أي تعديل، وقواعد الأمان ترفض
+              الحفظ بهذا الاختلاف.
+            </p>
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              بيانات العيادة سليمة ولم تُفقد. سجّل الخروج ثم ادخل مرة أخرى ببريد الطبيب وكلمة المرور لعرضها.
+            </p>
+          </div>
+          {onLogout && (
+            <button
+              onClick={onLogout}
+              className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl transition-all shadow-sm"
+            >
+              تسجيل الخروج والدخول من جديد
+            </button>
+          )}
+          {onBackToLanding && (
+            <button
+              onClick={onBackToLanding}
+              className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-all"
+            >
+              العودة للصفحة الرئيسية
             </button>
           )}
         </div>

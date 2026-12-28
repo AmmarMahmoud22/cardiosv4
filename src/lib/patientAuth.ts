@@ -1,6 +1,6 @@
 import {doc, getDoc} from 'firebase/firestore';
 import {signInWithCustomToken} from 'firebase/auth';
-import {auth, db} from './firebase';
+import {patientAuth, patientDb} from './firebase';
 
 const SESSION_STORAGE_KEY = 'cardios_patient_session';
 const DOCTOR_SESSION_KEY = 'cardios_doctor_authenticated';
@@ -33,7 +33,7 @@ export interface PatientAccessResult {
 }
 
 async function currentPatientClaim(): Promise<string | null> {
-  const user = auth.currentUser;
+  const user = patientAuth.currentUser;
   if (!user) return null;
   try {
     const res = await user.getIdTokenResult();
@@ -59,7 +59,7 @@ export async function verifyPatientAccess(
   // 1. An already signed-in patient session for this same file.
   if ((await currentPatientClaim()) === patientId) {
     try {
-      const snap = await getDoc(doc(db, 'patients', patientId));
+      const snap = await getDoc(doc(patientDb, 'patients', patientId));
       if (snap.exists()) return {valid: true, patientName: snap.data().name || ''};
     } catch (e) {
       console.warn('Session check error:', e);
@@ -94,7 +94,7 @@ export async function verifyPatientAccess(
       return {valid: false, reason: 'تعذر التحقق من خادم العيادة حالياً. يرجى المحاولة لاحقاً.'};
     }
     const data = await res.json();
-    await signInWithCustomToken(auth, data.customToken);
+    await signInWithCustomToken(patientAuth, data.customToken);
     const session: PatientAuthSession = {
       patientId,
       patientName: data.patientName || '',

@@ -55,6 +55,29 @@ export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 
 /**
+ * Patient card sessions live on their own Firebase App instance.
+ *
+ * A browser has one signed-in user per Firebase App. Signing a patient in on the
+ * default app therefore replaced whichever doctor / admin / lab was signed in on
+ * the same browser: their dashboard stayed on screen from the saved profile, the
+ * patient list went empty (the security rules rejected the reads) and every save
+ * failed with an account/clinic mismatch. Giving patient sessions a separate app
+ * keeps the clinic session intact while a patient card is used on the same device.
+ */
+const PATIENT_APP_NAME = 'cardios-patient-session';
+export const patientApp =
+  getApps().find((a) => a.name === PATIENT_APP_NAME) || initializeApp(firebaseConfig, PATIENT_APP_NAME);
+export const patientAuth = getAuth(patientApp);
+
+export const patientDb = (() => {
+  try {
+    return initializeFirestore(patientApp, { experimentalForceLongPolling: true }, databaseId || undefined);
+  } catch {
+    return databaseId ? getFirestore(patientApp, databaseId) : getFirestore(patientApp);
+  }
+})();
+
+/**
  * Provisions a Firebase Auth account using an isolated secondary Firebase App
  * instance so the currently signed-in SuperAdmin or Doctor does not get logged out.
  */

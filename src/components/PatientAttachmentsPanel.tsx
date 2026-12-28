@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { addDoc, collection, deleteDoc, doc, onSnapshot } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import { db, patientDb } from '../lib/firebase';
 import { PatientAttachment, StaffRole } from '../types/clinic';
 import {
   FileImage,
@@ -21,6 +21,8 @@ interface PatientAttachmentsPanelProps {
   staffRole?: StaffRole;
   staffName?: string;
   readOnly?: boolean;
+  /** Use the patient card session's own Firebase app instead of the clinic sign-in. */
+  usePatientSession?: boolean;
 }
 
 const CATEGORIES: Array<{ id: PatientAttachment['category']; label: string }> = [
@@ -80,8 +82,10 @@ export default function PatientAttachmentsPanel({
   staffUids,
   staffRole = 'doctor',
   staffName = 'فريق العيادة',
-  readOnly = false
+  readOnly = false,
+  usePatientSession = false
 }: PatientAttachmentsPanelProps) {
+  const fdb = usePatientSession ? patientDb : db;
   const [attachments, setAttachments] = useState<PatientAttachment[]>([]);
   const [filterCat, setFilterCat] = useState<'ALL' | PatientAttachment['category']>('ALL');
   const [title, setTitle] = useState('');
@@ -98,7 +102,7 @@ export default function PatientAttachmentsPanel({
   useEffect(() => {
     if (!patientId) return;
     const unsub = onSnapshot(
-      collection(db, 'patients', patientId, 'attachments'),
+      collection(fdb, 'patients', patientId, 'attachments'),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as any) } as PatientAttachment))
@@ -168,7 +172,7 @@ export default function PatientAttachmentsPanel({
         createdAt: new Date().toISOString()
       };
 
-      await addDoc(collection(db, 'patients', patientId, 'attachments'), payload);
+      await addDoc(collection(fdb, 'patients', patientId, 'attachments'), payload);
       setTitle('');
       setNotes('');
       setSelectedFile(null);
@@ -184,7 +188,7 @@ export default function PatientAttachmentsPanel({
   const handleDeleteAttachment = async (attId: string) => {
     if (readOnly) return;
     try {
-      await deleteDoc(doc(db, 'patients', patientId, 'attachments', attId));
+      await deleteDoc(doc(fdb, 'patients', patientId, 'attachments', attId));
       setConfirmDeleteId(null);
     } catch (err) {
       console.warn('Error deleting attachment:', err);

@@ -24,7 +24,7 @@ import {
   HeartPulse
 } from 'lucide-react';
 import {collection, addDoc, query, orderBy, onSnapshot, getDocs, doc, getDoc, where} from 'firebase/firestore';
-import {db} from '../lib/firebase';
+import {db, patientDb} from '../lib/firebase';
 import {verifyPatientAccess} from '../lib/patientAuth';
 import PatientQRCardModal from './PatientQRCardModal';
 import PatientAttachmentsPanel from './PatientAttachmentsPanel';
@@ -58,6 +58,12 @@ export default function PatientMobileDashboard({
     ? (window.location.search.includes('portal=true') || isPortalMode)
     : isPortalMode;
 
+  // A patient card session runs on its own Firebase App instance, so opening a
+  // patient portal on a clinic device never signs the doctor out. Inside the
+  // clinic dashboard preview there is no patient session and the doctor's own
+  // sign-in reads the record, so keep the default instance there.
+  const fdb = isQRDirectAccess ? patientDb : db;
+
   const [selectedPatientId, setSelectedPatientId] = useState<string>(initialPatientId);
   const [patientName, setPatientName] = useState<string>('');
   const [patientsList, setPatientsList] = useState<{id: string; name: string}[]>([]);
@@ -85,7 +91,7 @@ export default function PatientMobileDashboard({
   // Real-time listener for patient document (labs, doctor orders, etc.)
   useEffect(() => {
     if (authStatus !== 'authorized' || !selectedPatientId) return;
-    const unsub = onSnapshot(doc(db, 'patients', selectedPatientId), (snap) => {
+    const unsub = onSnapshot(doc(fdb, 'patients', selectedPatientId), (snap) => {
       if (snap.exists()) {
         setPatientData(snap.data());
       }
@@ -182,7 +188,7 @@ export default function PatientMobileDashboard({
 
     const fetchPatientData = async () => {
       try {
-        const patientRef = doc(db, 'patients', selectedPatientId);
+        const patientRef = doc(fdb, 'patients', selectedPatientId);
         const snap = await getDoc(patientRef);
         if (snap.exists()) {
           setPatientName(snap.data().name || 'Patient ' + selectedPatientId);
@@ -201,7 +207,7 @@ export default function PatientMobileDashboard({
     if (authStatus !== 'authorized' || !selectedPatientId) return;
 
     const qPrescriptions = query(
-      collection(db, 'patients', selectedPatientId, 'prescriptions'),
+      collection(fdb, 'patients', selectedPatientId, 'prescriptions'),
       orderBy('createdAt', 'desc')
     );
     const unsub = onSnapshot(qPrescriptions, (snap) => {
@@ -237,7 +243,7 @@ export default function PatientMobileDashboard({
     if (authStatus !== 'authorized' || !selectedPatientId) return;
 
     const q = query(
-      collection(db, 'patients', selectedPatientId, 'vitals'),
+      collection(fdb, 'patients', selectedPatientId, 'vitals'),
       orderBy('timestamp', 'desc')
     );
     const unsubscribe = onSnapshot(q, (snapshot) => {
@@ -254,7 +260,7 @@ export default function PatientMobileDashboard({
 
     // Avoid composite index requirement in Firestore by filtering by patientId and sorting in-memory
     const qChat = query(
-      collection(db, 'messages'),
+      collection(fdb, 'messages'),
       where('patientId', '==', selectedPatientId)
     );
     const unsub = onSnapshot(qChat, (snapshot) => {
@@ -278,7 +284,7 @@ export default function PatientMobileDashboard({
 
     setSendingChat(true);
     try {
-      await addDoc(collection(db, 'messages'), {
+      await addDoc(collection(fdb, 'messages'), {
         patientId: selectedPatientId,
         doctorId: patientData?.doctorId || '',
         patientName,
@@ -359,7 +365,7 @@ export default function PatientMobileDashboard({
 
     try {
       const now = new Date();
-      await addDoc(collection(db, 'patients', selectedPatientId, 'vitals'), {
+      await addDoc(collection(fdb, 'patients', selectedPatientId, 'vitals'), {
         systolic: sys,
         diastolic: dia,
         heartRate: hr,
@@ -370,7 +376,7 @@ export default function PatientMobileDashboard({
 
       // Top-level alert doc if systolic > 140
       if (sys > 140 || sys < 90 || dia < 60) {
-        await addDoc(collection(db, 'vitals'), {
+        await addDoc(collection(fdb, 'vitals'), {
           patientId: selectedPatientId,
           doctorId: patientData?.doctorId || '',
           staffUids: Array.isArray(patientData?.staffUids) ? patientData.staffUids : [],
@@ -430,7 +436,7 @@ export default function PatientMobileDashboard({
     if (!med || med.taken) return;
     try {
       const now = new Date();
-      await addDoc(collection(db, 'messages'), {
+      await addDoc(collection(fdb, 'messages'), {
         patientId: selectedPatientId,
         doctorId: patientData?.doctorId || '',
         patientName,
@@ -1190,6 +1196,7 @@ export default function PatientMobileDashboard({
               doctorId={patientData?.doctorId || ''}
               staffUids={patientData?.staffUids || []}
               readOnly={true}
+              usePatientSession={isQRDirectAccess}
             />
           </div>
         )}
@@ -1300,6 +1307,7 @@ export default function PatientMobileDashboard({
           doctorName={patientData?.doctorName}
           clinicName={patientData?.clinicName}
           clinicPhone={patientData?.doctorPhone || patientData?.clinicPhone}
+          usePatientSession={isQRDirectAccess}
           onClose={() => setShowQRModal(false)}
         />
       )}

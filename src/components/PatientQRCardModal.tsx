@@ -1,7 +1,7 @@
 import React, {useEffect, useState} from 'react';
 import {X, Printer, Share2, QrCode, Smartphone, CheckCircle, ShieldCheck, Copy, RefreshCw, ShieldOff, AlertTriangle} from 'lucide-react';
 import {doc, getDoc, setDoc} from 'firebase/firestore';
-import {db} from '../lib/firebase';
+import {db, patientDb} from '../lib/firebase';
 import {generatePatientToken, isStrongPatientToken} from '../lib/patientAuth';
 
 interface Props {
@@ -11,6 +11,8 @@ interface Props {
   clinicName?: string;
   clinicPhone?: string;
   onClose: () => void;
+  /** Use the patient card session's own Firebase app instead of the clinic sign-in. */
+  usePatientSession?: boolean;
 }
 
 export default function PatientQRCardModal({
@@ -19,8 +21,10 @@ export default function PatientQRCardModal({
   doctorName = '',
   clinicName = '',
   clinicPhone = '',
-  onClose
+  onClose,
+  usePatientSession = false
 }: Props) {
+  const fdb = usePatientSession ? patientDb : db;
   const resolvedDoctorName = doctorName || 'الطبيب المعالج';
   const resolvedClinicName = clinicName || 'عيادة أمراض القلب والأوعية الدموية';
 
@@ -40,7 +44,7 @@ export default function PatientQRCardModal({
     let cancelled = false;
     (async () => {
       try {
-        const pRef = doc(db, 'patients', patientId);
+        const pRef = doc(fdb, 'patients', patientId);
         const snap = await getDoc(pRef);
         const data = snap.exists() ? snap.data() : {};
         const stored = data.accessToken || data.securityToken || '';
@@ -76,7 +80,7 @@ export default function PatientQRCardModal({
     try {
       const fresh = generatePatientToken();
       await setDoc(
-        doc(db, 'patients', patientId),
+        doc(fdb, 'patients', patientId),
         {
           accessToken: fresh,
           securityToken: fresh,
@@ -103,7 +107,7 @@ export default function PatientQRCardModal({
     setTokenError('');
     try {
       await setDoc(
-        doc(db, 'patients', patientId),
+        doc(fdb, 'patients', patientId),
         {
           accessToken: '',
           securityToken: '',
