@@ -455,7 +455,7 @@ export default function Dashboard({
           <div className="space-y-2">
             <h2 className="text-xl font-black text-slate-900">يجب تسجيل الدخول من جديد</h2>
             <p className="text-xs text-slate-600 leading-relaxed">
-              {mismatchDetail} لذلك لا يمكن عرض مرضى عيادة{' '}
+              {mismatchDetail} لذلك لا يمكن عرض مرضى{' '}
               <span className="font-bold text-slate-900">{currentClinicName}</span> ولا حفظ أي تعديل، وقواعد الأمان ترفض
               الحفظ بهذا الاختلاف.
             </p>
