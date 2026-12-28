@@ -821,7 +821,25 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
     };
 
     try {
-      await setDoc(doc(db, 'doctors', newDocId), { ...newDoctorObj, staffUids: [] }, { merge: true });
+      // Firestore rules only accept the doctor fields they declare (hasOnly), so the
+      // record is written from that exact set; the rest stays in local UI state.
+      const allowedDoctorFields = [
+        'id', 'uid', 'name', 'email', 'phone', 'clinicCode', 'clinicName', 'specialty',
+        'planId', 'planName', 'status', 'verificationStatus', 'medicalLicenseNumber',
+        'subscriptionExpiresAt', 'aiQueriesUsed', 'aiQuotaLimit', 'isAiBlocked',
+        'patientCount', 'maxPatientsLimit', 'clinicWhatsAppNumber', 'createdAt', 'updatedAt'
+      ];
+      const doctorRecord: Record<string, any> = {
+        ...(newDoctorObj as any),
+        uid: newDocId,
+        createdAt: new Date().toISOString()
+      };
+      const doctorPayload: Record<string, any> = {};
+      allowedDoctorFields.forEach((key) => {
+        if (key in doctorRecord) doctorPayload[key] = doctorRecord[key];
+      });
+      doctorPayload.staffUids = [];
+      await setDoc(doc(db, 'doctors', newDocId), doctorPayload, { merge: true });
       await syncDoctorScheduleSummary({
         doctorId: newDocId,
         doctorName: newDoctorObj.name,
@@ -859,8 +877,9 @@ export default function SuperAdminPortal({ onBack }: SuperAdminPortalProps) {
       });
       showToast(`✓ تم إضافة واعتماد عيادة ${newDoctorObj.name} بنجاح، وحساب الدخول جاهز على ${loginEmail}`);
       trackClinicApproval(newDoctorObj.name, newDoctorObj.clinicCode, chosenPlan?.name || 'باقة العيادة').catch(console.warn);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error adding doctor:', err);
+      showToast(`تم إنشاء حساب الدخول لكن تعذر حفظ سجل العيادة (${String(err?.code || err?.message || 'خطأ')})`);
     }
   };
 
