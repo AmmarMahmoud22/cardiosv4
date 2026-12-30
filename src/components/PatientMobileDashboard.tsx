@@ -66,7 +66,6 @@ export default function PatientMobileDashboard({
 
   const [selectedPatientId, setSelectedPatientId] = useState<string>(initialPatientId);
   const [patientName, setPatientName] = useState<string>('');
-  const [patientsList, setPatientsList] = useState<{id: string; name: string}[]>([]);
   const [activeTab, setActiveTab] = useState<'vitals' | 'meds' | 'chat' | 'prescriptions' | 'labs'>('vitals');
   const [patientData, setPatientData] = useState<any>(null);
   const [showDocScanViewer, setShowDocScanViewer] = useState(false);
@@ -192,8 +191,6 @@ export default function PatientMobileDashboard({
         const snap = await getDoc(patientRef);
         if (snap.exists()) {
           setPatientName(snap.data().name || 'Patient ' + selectedPatientId);
-        } else {
-          setPatientsList([]);
         }
       } catch (e) {
         console.warn(e);
@@ -663,21 +660,6 @@ export default function PatientMobileDashboard({
               <span className="text-[10px] text-blue-200 block">معاينة الطبيب للمريض:</span>
               <p className="font-bold text-sm text-white">{patientName}</p>
             </div>
-            <select
-              value={selectedPatientId}
-              onChange={(e) => {
-                setSelectedPatientId(e.target.value);
-                const found = patientsList.find(p => p.id === e.target.value);
-                if (found) setPatientName(found.name);
-              }}
-              className="bg-white text-gray-900 text-xs px-2.5 py-1.5 rounded-lg border-0 font-medium focus:ring-2 focus:ring-blue-400"
-            >
-              {patientsList.map(p => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
           </div>
         )}
 
