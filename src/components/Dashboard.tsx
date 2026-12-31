@@ -318,7 +318,10 @@ export default function Dashboard({
         const today = new Date();
         const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
         const appointmentDateKey = (a: any) => a.date || (typeof a.startTime === 'string' && a.startTime.length >= 10 ? a.startTime.slice(0, 10) : '');
-        const todayAppointments = docAppointments.filter((a: any) => appointmentDateKey(a) === todayKey);
+        // A cancelled visit is not on any more, so it is not counted for today.
+        const todayAppointments = docAppointments.filter(
+          (a: any) => appointmentDateKey(a) === todayKey && a.status !== 'Cancelled'
+        );
 
         setRealStats({
           activePatients: activeCount,
