@@ -974,7 +974,7 @@ service cloud.firestore {
           && incoming().doctorId == doctorId
           && incoming().date == dateId
           && doctorExists(doctorId)
-          && (isAdmin() || request.auth.uid == doctorId || incoming().count == 1);
+          && (isAdmin() || request.auth.uid == doctorId);
         allow update: if isValidId(doctorId)
           && isValidId(dateId)
           && isValidSlotCount(incoming())
@@ -984,10 +984,6 @@ service cloud.firestore {
             isAdmin()
             || request.auth.uid == doctorId
             || isVerifiedStaffOfDoctor(doctorId)
-            || (
-              incoming().count == existing().count + 1
-              && incoming().diff(existing()).affectedKeys().hasOnly(['count', 'updatedAt'])
-            )
           );
         allow delete: if isValidId(doctorId) && isValidId(dateId) && (isAdmin() || request.auth.uid == doctorId);
       }
@@ -1322,14 +1318,8 @@ service cloud.firestore {
             || incoming().doctorId == request.auth.uid
             || (isVerifiedStaffOfDoctor(incoming().doctorId) && ('staffUids' in incoming()) && (request.auth.uid in incoming().staffUids))
           ))
-          || (
-            incoming().status == 'Scheduled'
-            && (
-              !('staffUids' in incoming())
-              || incoming().staffUids.size() == 0
-              || (('staffUids' in getDoctorData(incoming().doctorId)) && incoming().staffUids == getDoctorData(incoming().doctorId).staffUids)
-            )
-          )
+          // No anonymous create: a public booking is written by /api/public-booking,
+          // which enforces the clinic's daily capacity before it writes anything.
         );
       allow update: if isValidId(appointmentId)
         && isSignedIn()
