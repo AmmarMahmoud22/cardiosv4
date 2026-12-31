@@ -368,7 +368,7 @@ app.post('/api/public-booking', async (req, res) => {
     return res.json({ ok: true, appointmentId: outcome.appointmentId, queueNumber: outcome.queueNumber });
   } catch (e: any) {
     console.warn('public-booking error:', e?.message || e);
-    return res.status(500).json({ error: 'booking_failed', detail: String(e?.message || e).slice(0, 160) });
+    return res.status(500).json({ error: 'booking_failed' });
   }
 });
 
