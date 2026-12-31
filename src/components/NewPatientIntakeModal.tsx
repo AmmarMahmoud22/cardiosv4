@@ -19,7 +19,7 @@ import {
   Loader2,
   Sparkles
 } from 'lucide-react';
-import {doc, getDoc, setDoc, writeBatch} from 'firebase/firestore';
+import {collection, doc, getDocs, getDoc, query, setDoc, where, writeBatch} from 'firebase/firestore';
 import {db} from '../lib/firebase';
 import {generatePatientToken} from '../lib/patientAuth';
 
@@ -28,6 +28,7 @@ import { StaffRole } from '../types/clinic';
 interface NewPatientModalProps {
   onClose: () => void;
   onPatientAdded?: (patientId: string) => void;
+  onOpenPatient?: (patientId: string) => void;
   doctorId?: string;
   doctorName?: string;
   clinicCode?: string;
@@ -57,6 +58,7 @@ const COMMON_DRUGS_PRESETS = [
 export default function NewPatientModal({
   onClose,
   onPatientAdded,
+  onOpenPatient,
   doctorId = '',
   doctorName = '',
   clinicCode = '',
@@ -78,6 +80,10 @@ export default function NewPatientModal({
     snapshot: Record<string, string> | null;
   } | null>(null);
   const [lockedPatientId, setLockedPatientId] = useState<string | null>(null);
+  // Set when the same national ID or phone already has a file in this clinic.
+  const [duplicateFile, setDuplicateFile] = useState<{ id: string; name: string; field: 'nationalId' | 'phone' } | null>(null);
+  // Lets the doctor deliberately open a second file after seeing the warning.
+  const allowDuplicateRef = useRef(false);
 
   // 1. Demographics
   const [name, setName] = useState('');
@@ -137,6 +143,48 @@ export default function NewPatientModal({
     setMedications(medications.filter((_, i) => i !== index));
   };
 
+  /** Digits only, with the Egyptian country code and trunk zero normalised away. */
+  const normalizePhone = (raw: string) => {
+    let digits = raw.replace(/[^0-9]/g, '');
+    if (digits.startsWith('00')) digits = digits.slice(2);
+    if (digits.startsWith('20')) digits = digits.slice(2);
+    if (digits.length === 10 && digits.startsWith('1')) digits = '0' + digits;
+    return digits;
+  };
+
+  const isEgyptianMobile = (raw: string) => /^01[0125][0-9]{8}$/.test(normalizePhone(raw));
+
+  /**
+   * The same national ID or phone may already have a file in this clinic. Returns the
+   * first match so the doctor can open it instead of splitting one patient's history
+   * across two files.
+   */
+  const findDuplicateFile = async () => {
+    if (!doctorId) return null;
+    const wantedId = nationalId.replace(/[^0-9]/g, '');
+    const wantedPhone = normalizePhone(phone);
+    if (!wantedId && !wantedPhone) return null;
+    try {
+      const snap = await getDocs(query(collection(db, 'patients'), where('doctorId', '==', doctorId)));
+      for (const entry of snap.docs) {
+        const data: any = entry.data();
+        const existingId = String(data?.nationalId || '').replace(/[^0-9]/g, '');
+        const existingPhone = normalizePhone(String(data?.phone || ''));
+        if (wantedId && existingId && existingId === wantedId) {
+          return { id: entry.id, name: String(data?.name || 'مريض مسجل'), field: 'nationalId' as const };
+        }
+        if (wantedPhone && existingPhone && existingPhone === wantedPhone) {
+          return { id: entry.id, name: String(data?.name || 'مريض مسجل'), field: 'phone' as const };
+        }
+      }
+    } catch (e) {
+      // A failed lookup must never stop the doctor from opening a file; the rules
+      // still validate the write itself.
+      console.warn('duplicate file check failed', e);
+    }
+    return null;
+  };
+
   const handleSavePatient = async () => {
     if (!doctorId) {
       setError('يجب تسجيل الدخول بحساب طبيب معتمد لإضافة مريض.');
@@ -146,6 +194,28 @@ export default function NewPatientModal({
       setError('يرجى إدخال اسم المريض.');
       setActiveStep('profile');
       return;
+    }
+
+    // Phone and national ID format, checked on the field before anything is written;
+    // firestore.rules applies the same patterns to a new patient document.
+    if (phone.trim() && !isEgyptianMobile(phone)) {
+      setError('رقم الهاتف لازم يكون رقم موبايل مصري صحيح: 11 رقماً يبدأ بـ 010 أو 011 أو 012 أو 015.');
+      setActiveStep('profile');
+      return;
+    }
+    if (nationalId.trim() && nationalId.replace(/[^0-9]/g, '').length !== 14) {
+      setError('الرقم القومي لازم يكون 14 رقماً.');
+      setActiveStep('profile');
+      return;
+    }
+
+    // One patient, one file: stop and offer the existing file before creating a second.
+    if (!allowDuplicateRef.current) {
+      const existing = await findDuplicateFile();
+      if (existing) {
+        setDuplicateFile(existing);
+        return;
+      }
     }
 
     // Client-side checks that mirror the limits enforced by firestore.rules, so an
@@ -963,6 +1033,60 @@ export default function NewPatientModal({
           )}
         </div>
       </div>
+
+      {/* Same national ID or phone already has a file */}
+      {duplicateFile && (
+        <div className="fixed inset-0 z-[60] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4" dir="rtl">
+          <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-amber-200 overflow-hidden animate-fadeIn">
+            <div className="p-5 space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 border border-amber-200 flex items-center justify-center">
+                <AlertCircle size={24} />
+              </div>
+              <h3 className="text-sm font-black text-slate-900">هذا المريض له ملف مسجل بالفعل</h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {duplicateFile.field === 'nationalId' ? 'الرقم القومي' : 'رقم الهاتف'} مسجل بالفعل للمريض{' '}
+                <strong className="text-slate-900">{duplicateFile.name}</strong> في الملف{' '}
+                <strong className="font-mono text-emerald-700">#{duplicateFile.id}</strong>.
+                فتح الملف الموجود يحفظ القياسات والروشتة والتحاليل كلها في سجل واحد.
+              </p>
+              <div className="space-y-2 pt-1">
+                {onOpenPatient && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const id = duplicateFile.id;
+                      setDuplicateFile(null);
+                      onClose();
+                      onOpenPatient(id);
+                    }}
+                    className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition-all shadow-xs"
+                  >
+                    فتح الملف الموجود
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    allowDuplicateRef.current = true;
+                    setDuplicateFile(null);
+                    void handleSavePatient();
+                  }}
+                  className="w-full py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold text-xs rounded-xl transition-all"
+                >
+                  إنشاء ملف جديد على أي حال
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDuplicateFile(null)}
+                  className="w-full py-2 text-slate-500 hover:text-slate-700 font-bold text-[11px]"
+                >
+                  رجوع لتعديل البيانات
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

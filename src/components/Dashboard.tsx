@@ -1083,6 +1083,10 @@ export default function Dashboard({
           onPatientAdded={() => {
             setPatientsRefreshKey((k) => k + 1);
           }}
+          onOpenPatient={(patientId) => {
+            setShowNewPatient(false);
+            setSelectedPatientId(patientId);
+          }}
         />
       )}
 

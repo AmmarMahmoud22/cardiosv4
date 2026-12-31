@@ -340,6 +340,15 @@ service cloud.firestore {
         && (!('createdAt' in data) || isStr(data.createdAt, 64));
     }
 
+    function isValidEgyptianPhone(raw) {
+      // 010/011/012/015 followed by 8 digits, optionally prefixed with +20 or 20.
+      return raw is string && raw.matches('^(\\+?20)?0?1[0125][0-9]{8}$');
+    }
+
+    function isValidNationalId(raw) {
+      return raw is string && raw.matches('^[0-9]{14}$');
+    }
+
     function isValidPatient(data) {
       return data.keys().hasAll(['doctorId', 'name'])
         && data.keys().hasOnly([
@@ -365,6 +374,11 @@ service cloud.firestore {
         && (!('age' in data) || (data.age is number && data.age >= 0 && data.age <= 150))
         && (!('gender' in data) || isStr(data.gender, 32))
         && (!('nationalId' in data) || isStr(data.nationalId, 64))
+        // A new file must carry a real Egyptian mobile number and a 14-digit national
+        // ID when it carries them at all. Existing files are not re-validated on
+        // update, so editing a file whose stored value is older never fails.
+        && (!('phone' in data) || data.phone == '' || request.method != 'create' || isValidEgyptianPhone(data.phone))
+        && (!('nationalId' in data) || data.nationalId == '' || request.method != 'create' || isValidNationalId(data.nationalId))
         && (!('address' in data) || isStr(data.address, 300))
         && (!('status' in data) || isStr(data.status, 120))
         && (!('diagnosis' in data) || isStr(data.diagnosis, 500))
