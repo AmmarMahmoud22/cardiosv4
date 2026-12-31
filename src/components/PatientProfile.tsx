@@ -385,14 +385,13 @@ export default function PatientProfile({
         </div>
       )}
 
-      {/* Post-PCI Follow-up Protocol Card — shown ONLY when patient diagnosis/meds indicate PCI, Stent, CAD, ACS, MI, or DAPT */}
+      {/* Post-PCI Follow-up Protocol Card — shown ONLY when the record itself says the patient has a stent */}
       {(() => {
         const diagLower = `${patient.diagnosis || ''} ${patient.status || ''}`.toLowerCase();
-        const hasPciDiagnosis = /pci|stent|قسطرة|دعام|تاجي|دعامات|cad|acs|stemi|nstemi|ischemic|جلطة/.test(diagLower);
-        const medNames = medications.map((m) => (m.name || '').toLowerCase());
-        const hasAspirin = medNames.some((n) => n.includes('aspirin'));
-        const hasP2Y12 = medNames.some((n) => /clopidogrel|plavix|clovas|ticagrelor|brilinta|prasugrel/.test(n));
-        if (!hasPciDiagnosis && !(hasAspirin && hasP2Y12)) return null;
+        // A stent has to be written in the record. A coronary diagnosis, a catheterisation
+        // or antiplatelet medication on its own does not put a stent in the patient.
+        const hasStent = /stent|دعام/.test(diagLower);
+        if (!hasStent) return null;
         return (
           <div className="bg-gradient-to-br from-indigo-900 via-blue-900 to-slate-900 rounded-3xl p-6 text-white shadow-lg space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">

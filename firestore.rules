@@ -97,6 +97,11 @@ service cloud.firestore {
 
     // Patient QR session: the server signs the patient in with a token that carries
     // role=patient and the one patientId it was issued for.
+    /** True for a patient QR card session (role claim 'patient'), never for staff or admin. */
+    function isPatientCardSession() {
+      return isSignedIn() && request.auth.token.get('role', '') == 'patient';
+    }
+
     function isPatientSession(patientId) {
       return isSignedIn()
         && request.auth.token.get('role', '') == 'patient'
@@ -285,7 +290,8 @@ service cloud.firestore {
 
     function isValidSlotCount(data) {
       return data.keys().hasAll(['date', 'doctorId', 'count'])
-        && data.keys().hasOnly(['date', 'doctorId', 'count', 'updatedAt', 'slots'])
+        && data.keys().hasOnly(['date', 'doctorId', 'count', 'capacity', 'updatedAt', 'slots'])
+        && (!('capacity' in data) || (data.capacity is number && data.capacity >= 1 && data.capacity <= 100))
         && (!('slots' in data) || (data.slots is map && data.slots.size() <= 60))
         && isNonEmptyStr(data.date, 20)
         && isNonEmptyStr(data.doctorId, 128)
@@ -968,7 +974,7 @@ service cloud.firestore {
           && incoming().doctorId == doctorId
           && incoming().date == dateId
           && doctorExists(doctorId)
-          && (isAdmin() || request.auth.uid == doctorId || incoming().count == 1);
+          && (isAdmin() || request.auth.uid == doctorId);
         allow update: if isValidId(doctorId)
           && isValidId(dateId)
           && isValidSlotCount(incoming())
@@ -978,10 +984,6 @@ service cloud.firestore {
             isAdmin()
             || request.auth.uid == doctorId
             || isVerifiedStaffOfDoctor(doctorId)
-            || (
-              incoming().count == existing().count + 1
-              && incoming().diff(existing()).affectedKeys().hasOnly(['count', 'updatedAt'])
-            )
           );
         allow delete: if isValidId(doctorId) && isValidId(dateId) && (isAdmin() || request.auth.uid == doctorId);
       }
@@ -1095,9 +1097,9 @@ service cloud.firestore {
           || (
             ('clinicCode' in existing())
             && isLinkedLabForClinic(existing().clinicCode)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['labs', 'status', 'updatedAt'])
+            // A lab may add its results, never change the patient's status.
+            && incoming().diff(existing()).affectedKeys().hasOnly(['labs', 'updatedAt'])
             && (!('labs' in incoming()) || incoming().labs is map)
-            && (!('status' in incoming()) || isStr(incoming().status, 120))
             && (!('updatedAt' in incoming()) || isStr(incoming().updatedAt, 64))
           )
           ||
@@ -1316,14 +1318,8 @@ service cloud.firestore {
             || incoming().doctorId == request.auth.uid
             || (isVerifiedStaffOfDoctor(incoming().doctorId) && ('staffUids' in incoming()) && (request.auth.uid in incoming().staffUids))
           ))
-          || (
-            incoming().status == 'Scheduled'
-            && (
-              !('staffUids' in incoming())
-              || incoming().staffUids.size() == 0
-              || (('staffUids' in getDoctorData(incoming().doctorId)) && incoming().staffUids == getDoctorData(incoming().doctorId).staffUids)
-            )
-          )
+          // No anonymous create: a public booking is written by /api/public-booking,
+          // which enforces the clinic's daily capacity before it writes anything.
         );
       allow update: if isValidId(appointmentId)
         && isSignedIn()
@@ -1463,15 +1459,16 @@ service cloud.firestore {
 
     // --- AI CLINICAL KNOWLEDGE BASE ---
     match /ai_knowledge_sources/{sourceId} {
-      allow get: if isValidId(sourceId) && isSignedIn() && (isAdmin() || existing().isActive == true);
-      allow list: if isSignedIn() && (isAdmin() || existing().isActive == true);
+      // Patient card sessions must not read the clinic's whole reference library.
+      allow get: if isValidId(sourceId) && isSignedIn() && !isPatientCardSession() && (isAdmin() || existing().isActive == true);
+      allow list: if isSignedIn() && !isPatientCardSession() && (isAdmin() || existing().isActive == true);
       allow create, update: if isValidId(sourceId) && isAdmin() && isValidKnowledgeSource(incoming());
       allow delete: if isValidId(sourceId) && isAdmin();
     }
 
     match /ai_knowledge_chunks/{chunkId} {
-      allow get: if isValidId(chunkId) && isSignedIn() && existing().sourceId is string;
-      allow list: if isSignedIn() && existing().sourceId is string;
+      allow get: if isValidId(chunkId) && isSignedIn() && !isPatientCardSession() && existing().sourceId is string;
+      allow list: if isSignedIn() && !isPatientCardSession() && existing().sourceId is string;
       allow create, update: if isValidId(chunkId) && isAdmin() && isValidKnowledgeChunk(incoming());
       allow delete: if isValidId(chunkId) && isAdmin();
     }

@@ -21,10 +21,8 @@ import {
   where,
   getDocs,
   addDoc,
-  setDoc,
   doc,
-  getDoc,
-  increment
+  getDoc
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { DoctorScheduleSettings, DoctorWorkingDay, WaitlistEntry } from '../types/appointment';
@@ -302,48 +300,42 @@ export default function PatientBookingView({
         return;
       }
 
-      const slotCountRef = doc(db, 'doctor_schedules', targetDoctorId, 'slot_counts', selectedDateStr);
-      const slotSnap = await getDoc(slotCountRef);
-      const existingCount = slotSnap.exists() ? Math.max(0, Number(slotSnap.data().count) || 0) : 0;
-      const queueNumber = existingCount + 1;
-      const clinicStaffUids: string[] = Array.isArray((schedule as any)?.staffUids)
-        ? (schedule as any).staffUids.slice(0, 10)
-        : [];
-
-      const newAppointment = {
-        doctorId: targetDoctorId,
-        clinicCode,
-        staffUids: clinicStaffUids,
-        patientName: patientName.trim(),
-        patientPhone: patientPhone.trim(),
-        patientAge: patientAge.trim(),
-        date: selectedDateStr,
-        startTime: `${selectedDateStr}T${selectedTime || '16:00'}:00`,
-        queueNumber,
-        type: visitType,
-        status: 'Scheduled',
-        createdAt: new Date().toISOString()
-      };
-
-      const docRef = await addDoc(collection(db, 'appointments'), newAppointment);
-      const slotPayload = {
-        date: selectedDateStr,
-        doctorId: targetDoctorId,
-        count: increment(1),
-        updatedAt: new Date().toISOString()
-      };
-      // Record the chosen time too, so the same slot is not offered twice. Older
-      // security rules only allow the day counter, so fall back to that.
-      await setDoc(
-        slotCountRef,
-        { ...slotPayload, [`slots.${slotKey(selectedTime || '16:00')}`]: increment(1) },
-        { merge: true }
-      ).catch(() =>
-        setDoc(slotCountRef, slotPayload, { merge: true }).catch(() => {})
-      );
+      // The booking is written by the server, which checks the clinic's own daily
+      // capacity in a transaction. The browser can no longer create appointments
+      // directly, so a script cannot fill a clinic's day.
+      const bookingResponse = await fetch('/api/public-booking', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          doctorId: targetDoctorId,
+          clinicCode,
+          date: selectedDateStr,
+          time: selectedTime || '16:00',
+          patientName: patientName.trim(),
+          patientPhone: patientPhone.trim(),
+          patientAge: patientAge.trim(),
+          visitType
+        })
+      });
+      const bookingResult = await bookingResponse.json().catch(() => ({}) as any);
+      if (!bookingResponse.ok) {
+        const code = String(bookingResult?.error || '');
+        setBookingError(
+          code === 'day_full'
+            ? 'اكتمل العدد المسموح لهذا اليوم في العيادة. اختر يوماً آخر أو سجّل في قائمة الانتظار.'
+            : code === 'clinic_closed'
+              ? 'العيادة لا تستقبل كشوفات في هذا اليوم. اختر يوماً آخر.'
+              : code === 'too_many_attempts'
+                ? 'تمت محاولات حجز كثيرة من هذا الجهاز. حاول بعد قليل.'
+                : 'حدث خطأ أثناء حفظ الموعد، يرجى إعادة المحاولة.'
+        );
+        setSubmitting(false);
+        return;
+      }
+      const queueNumber = Number(bookingResult?.queueNumber) || 1;
 
       const receipt: ReceiptData = {
-        appointmentId: docRef.id,
+        appointmentId: String(bookingResult?.appointmentId || ''),
         queueNumber,
         patientName: patientName.trim(),
         patientPhone: patientPhone.trim(),

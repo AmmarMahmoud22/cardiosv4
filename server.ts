@@ -274,6 +274,103 @@ app.post('/api/patient-login', async (req, res) => {
 });
 
 /**
+ * Public clinic booking. The booking page used to write the appointment straight
+ * from the browser, so a script could fill a clinic's day. Capacity is now checked
+ * here against the clinic's own schedule, inside a transaction, and the
+ * appointment is written with the server's own credentials.
+ */
+app.post('/api/public-booking', async (req, res) => {
+  const doctorId = String(req.body?.doctorId || '').trim();
+  const date = String(req.body?.date || '').trim();
+  const time = String(req.body?.time || '').trim();
+  const patientName = String(req.body?.patientName || '').trim();
+  const patientPhone = String(req.body?.patientPhone || '').trim();
+  const patientAge = String(req.body?.patientAge || '').trim();
+  const visitType = String(req.body?.visitType || '').trim() || 'كشف جديد';
+  const clinicCode = String(req.body?.clinicCode || '').trim();
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(doctorId)) return res.status(400).json({ error: 'invalid_doctor' });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'invalid_date' });
+  if (!/^\d{2}:\d{2}$/.test(time)) return res.status(400).json({ error: 'invalid_time' });
+  if (patientName.length < 2 || patientName.length > 120) return res.status(400).json({ error: 'invalid_name' });
+  if (!/^[0-9+\-\s]{6,20}$/.test(patientPhone)) return res.status(400).json({ error: 'invalid_phone' });
+  if (patientAge.length > 3) return res.status(400).json({ error: 'invalid_age' });
+  if (rateLimited(`bk-ip:${ip}`, 8, 10 * 60_000) || rateLimited(`bk-phone:${patientPhone}`, 3, 60 * 60_000)) {
+    return deny(res, 429, 'too_many_attempts');
+  }
+  if (!canUseAdminData()) {
+    return res.status(503).json({ error: 'booking_not_configured' });
+  }
+
+  try {
+    const adminApp = getAdminApp();
+    const dbId = firebaseWebConfig.firestoreDatabaseId;
+    const db = dbId ? getAdminFirestore(adminApp, dbId) : getAdminFirestore(adminApp);
+
+    const scheduleSnap = await db.collection('doctor_schedules').doc(doctorId).get();
+    const schedule = scheduleSnap.exists ? (scheduleSnap.data() as any) : null;
+    if (!schedule || (schedule.status && schedule.status !== 'active')) {
+      return res.status(404).json({ error: 'clinic_not_found' });
+    }
+
+    // The day has to be one of the clinic's own working days, with its own capacity.
+    const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+    const dayRule = Array.isArray(schedule.workingDays)
+      ? schedule.workingDays.find((d: any) => Number(d?.dayOfWeek) === weekday)
+      : null;
+    if (!dayRule || dayRule.enabled !== true) {
+      return res.status(409).json({ error: 'clinic_closed' });
+    }
+    const capacity = Math.min(Math.max(Number(dayRule.maxCapacity) || 10, 1), 100);
+
+    const outcome = await db.runTransaction(async (tx) => {
+      const bookedSnap = await tx.get(
+        db.collection('appointments').where('doctorId', '==', doctorId).where('date', '==', date)
+      );
+      const booked = bookedSnap.docs.filter((d) => {
+        const status = (d.data() as any)?.status;
+        return status !== 'Cancelled' && status !== 'No-Show';
+      }).length;
+      if (booked >= capacity) {
+        return { full: true, queueNumber: 0, appointmentId: '' };
+      }
+      const queueNumber = booked + 1;
+      const appointmentRef = db.collection('appointments').doc();
+      tx.set(appointmentRef, {
+        doctorId,
+        clinicCode,
+        staffUids: Array.isArray(schedule.staffUids) ? schedule.staffUids.slice(0, 10) : [],
+        patientName,
+        patientPhone,
+        patientAge,
+        date,
+        startTime: `${date}T${time}`,
+        queueNumber,
+        type: visitType,
+        status: 'Scheduled',
+        createdAt: new Date().toISOString()
+      });
+      const slotRef = db.collection('doctor_schedules').doc(doctorId).collection('slot_counts').doc(date);
+      tx.set(
+        slotRef,
+        { doctorId, date, count: queueNumber, capacity, updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
+      return { full: false, queueNumber, appointmentId: appointmentRef.id };
+    });
+
+    if (outcome.full) {
+      return res.status(409).json({ error: 'day_full' });
+    }
+    return res.json({ ok: true, appointmentId: outcome.appointmentId, queueNumber: outcome.queueNumber });
+  } catch (e: any) {
+    console.warn('public-booking error:', e?.message || e);
+    return res.status(500).json({ error: 'booking_failed' });
+  }
+});
+
+/**
  * Real system status for the admin panel: every row is an actual check made
  * right now, not a static label.
  */
