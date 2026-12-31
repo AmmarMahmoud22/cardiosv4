@@ -325,12 +325,14 @@ app.post('/api/public-booking', async (req, res) => {
     const capacity = Math.min(Math.max(Number(dayRule.maxCapacity) || 10, 1), 100);
 
     const outcome = await db.runTransaction(async (tx) => {
-      const bookedSnap = await tx.get(
-        db.collection('appointments').where('doctorId', '==', doctorId).where('date', '==', date)
+      // One filter only (no composite index needed); the day is matched here.
+      const doctorAppointments = await tx.get(
+        db.collection('appointments').where('doctorId', '==', doctorId)
       );
-      const booked = bookedSnap.docs.filter((d) => {
-        const status = (d.data() as any)?.status;
-        return status !== 'Cancelled' && status !== 'No-Show';
+      const booked = doctorAppointments.docs.filter((d) => {
+        const data = d.data() as any;
+        if (data?.date !== date) return false;
+        return data?.status !== 'Cancelled' && data?.status !== 'No-Show';
       }).length;
       if (booked >= capacity) {
         return { full: true, queueNumber: 0, appointmentId: '' };
@@ -366,7 +368,7 @@ app.post('/api/public-booking', async (req, res) => {
     return res.json({ ok: true, appointmentId: outcome.appointmentId, queueNumber: outcome.queueNumber });
   } catch (e: any) {
     console.warn('public-booking error:', e?.message || e);
-    return res.status(500).json({ error: 'booking_failed' });
+    return res.status(500).json({ error: 'booking_failed', detail: String(e?.message || e).slice(0, 160) });
   }
 });
 
