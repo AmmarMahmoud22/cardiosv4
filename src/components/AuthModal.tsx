@@ -18,15 +18,52 @@ import {
   signInWithPopup,
   signOut,
   setPersistence,
+  onAuthStateChanged,
   browserLocalPersistence,
   browserSessionPersistence
 } from 'firebase/auth';
 import { doc, setDoc, getDoc, collection, getDocs, query, where } from 'firebase/firestore';
-import { auth, db, googleProvider, sendCardiosPasswordResetEmail } from '../lib/firebase';
+import { auth, db, googleProvider, patientAuth, sendCardiosPasswordResetEmail } from '../lib/firebase';
 import { verifyPatientAccess } from '../lib/patientAuth';
 import { trackSignupAttempt } from '../lib/analytics';
 import { markSeedFlags, syncDoctorScheduleSummary } from '../lib/adminSync';
 import { StaffRole } from '../types/clinic';
+
+/**
+ * The browser keeps one signed-in user per Firebase App, and Firestore applies a
+ * sign-in a moment after the call returns. Reading a clinic or lab record in that
+ * gap used the previous account's credentials and came back permission-denied, so
+ * a clinician could not sign in on a machine where a patient card (or another
+ * account) had just been used. Wait for the new user, and force a fresh token,
+ * before the first read.
+ */
+async function waitForSignedInUser(uid: string): Promise<void> {
+  if (auth.currentUser?.uid !== uid) {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      let unsubscribe: (() => void) | null = null;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (unsubscribe) unsubscribe();
+        resolve();
+      };
+      unsubscribe = onAuthStateChanged(auth, (user) => {
+        if (user?.uid === uid) finish();
+      });
+      setTimeout(finish, 5000);
+    });
+  }
+  await auth.currentUser?.getIdToken(true).catch(() => '');
+}
+
+/**
+ * A clinician signing in takes the browser over from any patient card session,
+ * so the card session cannot keep blocking or confusing the clinic screens.
+ */
+async function clearPatientCardSession(): Promise<void> {
+  await patientAuth.signOut().catch(() => {});
+}
 
 export type UserRole = 'doctor' | 'receptionist' | 'lab' | 'patient';
 
@@ -396,6 +433,10 @@ export default function AuthModal({
         const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
         const credUid = cred.user.uid;
         resolvedName = cred.user.displayName || '';
+        // Wait until Firestore is really working as this user before reading the
+        // clinic/lab record, and drop any patient card session left in this browser.
+        await waitForSignedInUser(credUid);
+        await clearPatientCardSession();
 
         if (selectedRole === 'receptionist') {
           await resolveReceptionistLogin(credUid, cleanEmail);
@@ -526,6 +567,8 @@ export default function AuthModal({
     try {
       await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence).catch(() => {});
       const cred = await signInWithPopup(auth, googleProvider);
+      await waitForSignedInUser(cred.user.uid);
+      await clearPatientCardSession();
       const userDisplayName = cred.user.displayName || 'مستخدم مسجل';
       const userEmail = (cred.user.email || '').toLowerCase();
 
