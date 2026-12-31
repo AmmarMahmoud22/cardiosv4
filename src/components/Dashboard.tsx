@@ -313,10 +313,17 @@ export default function Dashboard({
           .map(d => ({ id: d.id, ...d.data() }))
           .filter((a: any) => !isReceptionist || a.doctorId === currentDoctorId);
 
+        // «مواعيد اليوم» counts today's visits only. The date key is the same one the
+        // booking dialog uses, so the tile and the schedule can never disagree again.
+        const today = new Date();
+        const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+        const appointmentDateKey = (a: any) => a.date || (typeof a.startTime === 'string' && a.startTime.length >= 10 ? a.startTime.slice(0, 10) : '');
+        const todayAppointments = docAppointments.filter((a: any) => appointmentDateKey(a) === todayKey);
+
         setRealStats({
           activePatients: activeCount,
           pendingLabs: labCount,
-          todayAppointments: docAppointments.length,
+          todayAppointments: todayAppointments.length,
           completedAppointments: docAppointments.filter((a: any) => a.status === 'Completed').length
         });
       } catch (err) {

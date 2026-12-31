@@ -25,8 +25,14 @@ export default function PatientQRCardModal({
   usePatientSession = false
 }: Props) {
   const fdb = usePatientSession ? patientDb : db;
-  const resolvedDoctorName = doctorName || 'الطبيب المعالج';
-  const resolvedClinicName = clinicName || 'عيادة أمراض القلب والأوعية الدموية';
+  // The clinic's own settings (لوحة الإعدادات) are the source of truth for the
+  // names printed on the card and in the WhatsApp message.
+  const [settingsNames, setSettingsNames] = useState<{doctorName: string; clinicName: string}>({
+    doctorName: '',
+    clinicName: ''
+  });
+  const resolvedDoctorName = settingsNames.doctorName || (doctorName || '').trim() || 'الطبيب المعالج';
+  const resolvedClinicName = settingsNames.clinicName || (clinicName || '').trim() || 'عيادة أمراض القلب والأوعية الدموية';
 
   // Generate secure token and portal access URL
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://cardios-clinic.app';
@@ -47,6 +53,23 @@ export default function PatientQRCardModal({
         const pRef = doc(fdb, 'patients', patientId);
         const snap = await getDoc(pRef);
         const data = snap.exists() ? snap.data() : {};
+        // Read the clinic's settings so the card never falls back to a name the
+        // patient record carried from an older account.
+        const patientDoctorId = typeof (data as any).doctorId === 'string' ? (data as any).doctorId : '';
+        if (patientDoctorId) {
+          try {
+            const schedSnap = await getDoc(doc(fdb, 'doctor_schedules', patientDoctorId));
+            if (schedSnap.exists() && !cancelled) {
+              const sched = schedSnap.data() as any;
+              setSettingsNames({
+                doctorName: typeof sched.doctorName === 'string' ? sched.doctorName.trim() : '',
+                clinicName: typeof sched.clinicName === 'string' ? sched.clinicName.trim() : ''
+              });
+            }
+          } catch (settingsError) {
+            console.warn('Failed to read the clinic settings for the card:', settingsError);
+          }
+        }
         const stored = data.accessToken || data.securityToken || '';
         // A revoked card must stay revoked until a clinician issues a new token.
         if (data.cardRevoked === true) {

@@ -27,6 +27,7 @@ import {collection, addDoc, query, orderBy, onSnapshot, getDocs, doc, getDoc, wh
 import {db, patientDb} from '../lib/firebase';
 import {verifyPatientAccess} from '../lib/patientAuth';
 import PatientQRCardModal from './PatientQRCardModal';
+import {isDoseOverdue, doseSlotText} from '../lib/medicationSchedule';
 import PatientAttachmentsPanel from './PatientAttachmentsPanel';
 import {PWAInstallButton} from './PWAInstallButton';
 
@@ -41,7 +42,6 @@ interface MedicationSchedule {
   id: string;
   name: string;
   dosage: string;
-  timeSlot: 'Morning' | 'Afternoon' | 'Evening';
   instructions: string;
   taken: boolean;
   reminderTime?: string;
@@ -219,9 +219,6 @@ export default function PatientMobileDashboard({
             name: m.name,
             dosage: m.dosage || 'حسب الإرشاد',
             instructions: m.instructions || 'قرص يومياً حسب تعليمات د. القلب',
-            timeSlot: (typeof m.reminderTime === 'string' && /^\d{2}:\d{2}$/.test(m.reminderTime))
-              ? (Number(m.reminderTime.slice(0, 2)) < 12 ? 'Morning' : Number(m.reminderTime.slice(0, 2)) < 17 ? 'Afternoon' : 'Evening')
-              : (idx % 3 === 0 ? 'Morning' : idx % 3 === 1 ? 'Afternoon' : 'Evening'),
             taken: false,
             reminderTime: typeof m.reminderTime === 'string' ? m.reminderTime : ''
           }));
@@ -425,9 +422,9 @@ export default function PatientMobileDashboard({
   );
   const medsView = meds.map(m => ({...m, taken: takenToday(m.name)}));
   const nowMinutes = new Date(nowTick).getHours() * 60 + new Date(nowTick).getMinutes();
-  const isOverdue = (m: {reminderTime?: string; taken: boolean}) => {
-    if (m.taken || !m.reminderTime || !/^\d{2}:\d{2}$/.test(m.reminderTime)) return false;
-    return nowMinutes >= Number(m.reminderTime.slice(0, 2)) * 60 + Number(m.reminderTime.slice(3, 5));
+  const isOverdue = (m: {instructions?: string; reminderTime?: string; taken: boolean}) => {
+    if (m.taken) return false;
+    return isDoseOverdue(m.instructions, m.reminderTime, nowMinutes);
   };
   const overdueMeds = medsView.filter(isOverdue);
 
@@ -944,7 +941,7 @@ export default function PatientMobileDashboard({
               {overdueMeds.length > 0 && (
                 <div className="mb-1 py-2 flex items-start gap-2 text-xs text-slate-700 border-b border-slate-100">
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mt-1.5 shrink-0" />
-                  <span>فاتتك جرعة: {overdueMeds.map(m => `${m.name} (${m.reminderTime})`).join('، ')}. خذ الدواء وسجّله الآن.</span>
+                  <span>فاتتك جرعة: {overdueMeds.map(m => `${m.name} (${doseSlotText(m.instructions, m.reminderTime)})`).join('، ')}. خذ الدواء وسجّله الآن.</span>
                 </div>
               )}
 
@@ -973,7 +970,7 @@ export default function PatientMobileDashboard({
                     </div>
 
                     <span className="text-[11px] text-slate-500 shrink-0 text-left">
-                      {med.reminderTime}{med.timeSlot === 'Morning' ? ' صباحاً' : med.timeSlot === 'Afternoon' ? ' ظهراً' : ' مساءً'}{isOverdue(med) ? ' • فائتة' : ''}
+                      {[doseSlotText(med.instructions, med.reminderTime), isOverdue(med) ? 'فائتة' : ''].filter(Boolean).join(' • ')}
                     </span>
                   </div>
                 ))}

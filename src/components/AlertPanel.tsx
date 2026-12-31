@@ -4,6 +4,7 @@ import {onAuthStateChanged} from 'firebase/auth';
 import {db, auth} from '../lib/firebase';
 import {StaffRole} from '../types/clinic';
 import {isAbnormalBp} from '../lib/vitalsAlerts';
+import {doseDueMinutes, doseSlotText} from '../lib/medicationSchedule';
 import {AlertCircle, CheckCircle, ShieldCheck, MessageCircle, Clock} from 'lucide-react';
 
 // Vitals timestamps arrive as an ISO string, a Firestore Timestamp, or an older value
@@ -122,14 +123,14 @@ export default function AlertPanel({
   const missedDoses: any[] = [];
   patientList.forEach(p => {
     (rxByPatient[p.id] || []).forEach((m: any) => {
-      const t = typeof m?.reminderTime === 'string' ? m.reminderTime : '';
-      if (!/^\d{2}:\d{2}$/.test(t)) return;
-      if (nowMin < Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) + 10) return;
+      const due = doseDueMinutes(m?.instructions, m?.reminderTime);
+      if (due === null) return;
+      if (nowMin < due + 10) return;
       const taken = patientMsgs.some((x: any) =>
         x.patientId === p.id && typeof x.text === 'string' && x.text.startsWith(TAKEN_PREFIX + m.name + ' (') &&
         x.timestamp && new Date(x.timestamp).toDateString() === nowD.toDateString()
       );
-      if (!taken) missedDoses.push({key: p.id + m.name, patientName: p.name || p.id, med: m.name, time: t});
+      if (!taken) missedDoses.push({key: p.id + m.name, patientName: p.name || p.id, med: m.name, time: doseSlotText(m?.instructions, m?.reminderTime)});
     });
   });
 
