@@ -289,14 +289,18 @@ ${labs.troponin ? `• إنزيم جلطة القلب (Troponin = ${labs.troponi
                         <span>{showAttachmentViewer ? 'إخفاء المعاينة' : 'معاينة ملخص التقرير'}</span>
                       </button>
 
-                      <a
-                        href={attachment.url}
-                        download={attachment.name}
-                        className="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1"
-                      >
-                        <Download size={14} />
-                        <span>تنزيل</span>
-                      </a>
+                      {/^(data:|https?:|blob:)/i.test(attachment.url) ? (
+                        <a
+                          href={attachment.url}
+                          download={attachment.name}
+                          className="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1"
+                        >
+                          <Download size={14} />
+                          <span>تنزيل</span>
+                        </a>
+                      ) : (
+                        <span className="px-3 py-1.5 bg-slate-200 text-slate-500 rounded-xl text-xs font-bold">الملف غير متاح</span>
+                      )}
                     </div>
                   </div>
 

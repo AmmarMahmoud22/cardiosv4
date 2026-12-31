@@ -523,6 +523,7 @@ service cloud.firestore {
         && isNonEmptyStr(data.title, 200)
         && data.category in ['ECG', 'Echo', 'X-Ray', 'Cath', 'Other']
         && isNonEmptyStr(data.dataUrl, 850000)
+        && data.dataUrl.matches('^data:')
         && isNonEmptyStr(data.createdAt, 64)
         && (!('staffUids' in data) || isValidStaffList(data.staffUids))
         && (!('mimeType' in data) || isStr(data.mimeType, 120))
@@ -1339,7 +1340,11 @@ service cloud.firestore {
     // --- WAITLISTS (QR Capacity Overflow Standby Requests) ---
     match /waitlists/{waitlistId} {
       allow get, list: if isSignedIn() && (isAdmin() || existing().doctorId == request.auth.uid);
+      // A standby request is written only by /api/public-waitlist, which applies the
+      // per-IP and per-phone limits plus a per-day cap; the browser cannot create one.
       allow create: if isValidId(waitlistId)
+        && isSignedIn()
+        && isAdmin()
         && isValidWaitlist(incoming())
         && doctorExists(incoming().doctorId)
         && incoming().status == 'Pending';

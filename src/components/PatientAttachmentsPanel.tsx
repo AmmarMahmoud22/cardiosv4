@@ -412,12 +412,16 @@ export default function PatientAttachmentsPanel({
             <div className="flex-1 overflow-auto flex items-center justify-center bg-slate-900 rounded-2xl p-2 min-h-[300px]">
               {previewItem.mimeType.startsWith('image/') ? (
                 <img src={previewItem.dataUrl} alt={previewItem.title} className="max-h-[70vh] object-contain rounded-lg" />
-              ) : (
+              ) : previewItem.dataUrl.startsWith('data:') ? (
                 <iframe
                   src={previewItem.dataUrl}
                   title={previewItem.title}
                   className="w-full h-[70vh] rounded-lg bg-white"
                 />
+              ) : (
+                <p className="text-xs text-slate-300 text-center px-6 py-10 leading-relaxed">
+                  هذا المرفق غير محفوظ كملف مضمّن، فلا يمكن معاينته هنا. اطلب من العيادة إعادة رفعه.
+                </p>
               )}
             </div>
           </div>

@@ -373,6 +373,85 @@ app.post('/api/public-booking', async (req, res) => {
 });
 
 /**
+ * Public waitlist join. Like booking, the standby request used to be written
+ * straight from the browser, so a script could create unlimited entries for a
+ * clinic's day. It now goes through the same per-IP and per-phone limiter, with
+ * a per-day ceiling on a clinic's open standby list, and the document is
+ * written with the server's own credentials.
+ */
+app.post('/api/public-waitlist', async (req, res) => {
+  const doctorId = String(req.body?.doctorId || '').trim();
+  const requestedDate = String(req.body?.requestedDate || '').trim();
+  const suggestedDate = String(req.body?.suggestedDate || '').trim() || requestedDate;
+  const patientName = String(req.body?.patientName || '').trim();
+  const patientPhone = String(req.body?.patientPhone || '').trim();
+  const patientAge = String(req.body?.patientAge || '').trim();
+  const clinicCode = String(req.body?.clinicCode || '').trim();
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(doctorId)) return res.status(400).json({ error: 'invalid_doctor' });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) return res.status(400).json({ error: 'invalid_date' });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(suggestedDate)) return res.status(400).json({ error: 'invalid_date' });
+  if (patientName.length < 2 || patientName.length > 120) return res.status(400).json({ error: 'invalid_name' });
+  if (!/^[0-9+\-\s]{6,20}$/.test(patientPhone)) return res.status(400).json({ error: 'invalid_phone' });
+  if (patientAge.length > 3) return res.status(400).json({ error: 'invalid_age' });
+  if (rateLimited(`wl-ip:${ip}`, 4, 10 * 60_000) || rateLimited(`wl-phone:${patientPhone}`, 2, 60 * 60_000)) {
+    return deny(res, 429, 'too_many_attempts');
+  }
+  if (!canUseAdminData()) {
+    return res.status(503).json({ error: 'waitlist_not_configured' });
+  }
+
+  // How many open standby requests one clinic's day may hold.
+  const WAITLIST_DAY_CAP = 25;
+
+  try {
+    const adminApp = getAdminApp();
+    const dbId = firebaseWebConfig.firestoreDatabaseId;
+    const db = dbId ? getAdminFirestore(adminApp, dbId) : getAdminFirestore(adminApp);
+
+    const scheduleSnap = await db.collection('doctor_schedules').doc(doctorId).get();
+    const schedule = scheduleSnap.exists ? (scheduleSnap.data() as any) : null;
+    if (!schedule || (schedule.status && schedule.status !== 'active')) {
+      return res.status(404).json({ error: 'clinic_not_found' });
+    }
+
+    const outcome = await db.runTransaction(async (tx) => {
+      // One filter only (no composite index needed); the day is matched here.
+      const openEntries = await tx.get(db.collection('waitlists').where('doctorId', '==', doctorId));
+      const pending = openEntries.docs.filter((d) => {
+        const data = d.data() as any;
+        return data?.requestedDate === requestedDate && data?.status === 'Pending';
+      }).length;
+      if (pending >= WAITLIST_DAY_CAP) {
+        return { full: true, waitlistId: '' };
+      }
+      const waitlistRef = db.collection('waitlists').doc();
+      tx.set(waitlistRef, {
+        doctorId,
+        clinicCode,
+        patientName,
+        patientPhone,
+        patientAge,
+        requestedDate,
+        suggestedDate,
+        status: 'Pending',
+        createdAt: new Date().toISOString()
+      });
+      return { full: false, waitlistId: waitlistRef.id };
+    });
+
+    if (outcome.full) {
+      return res.status(409).json({ error: 'waitlist_full' });
+    }
+    return res.json({ ok: true, waitlistId: outcome.waitlistId });
+  } catch (e: any) {
+    console.warn('public-waitlist error:', e?.message || e);
+    return res.status(500).json({ error: 'waitlist_failed' });
+  }
+});
+
+/**
  * Real system status for the admin panel: every row is an actual check made
  * right now, not a static label.
  */

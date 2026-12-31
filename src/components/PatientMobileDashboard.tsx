@@ -1155,13 +1155,17 @@ export default function PatientMobileDashboard({
                         <span className="text-[10px] text-teal-700">نسخة معتمدة من المعمل (PDF Scan)</span>
                       </div>
                     </div>
-                    <a
-                      href={patientData.labs.attachment?.url || '#'}
-                      download="Cardios_Lab_Report.pdf"
-                      className="px-3 py-1.5 bg-teal-700 hover:bg-teal-800 text-white font-bold rounded-xl text-[11px] transition-colors"
-                    >
-                      تنزيل الملف
-                    </a>
+                    {/^(data:|https?:|blob:)/i.test(patientData.labs.attachment?.url || '') ? (
+                      <a
+                        href={patientData.labs.attachment?.url || '#'}
+                        download="Cardios_Lab_Report.pdf"
+                        className="px-3 py-1.5 bg-teal-700 hover:bg-teal-800 text-white font-bold rounded-xl text-[11px] transition-colors"
+                      >
+                        تنزيل الملف
+                      </a>
+                    ) : (
+                      <span className="px-3 py-1.5 bg-slate-200 text-slate-500 font-bold rounded-xl text-[11px]">الملف غير متاح</span>
+                    )}
                   </div>
                 </div>
               ) : (

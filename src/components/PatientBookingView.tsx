@@ -20,7 +20,6 @@ import {
   query,
   where,
   getDocs,
-  addDoc,
   doc,
   getDoc
 } from 'firebase/firestore';
@@ -279,7 +278,6 @@ export default function PatientBookingView({
       }
 
       if (isWaitlistMode || selectedDayObj?.isFull) {
-        const waitlistRef = collection(db, 'waitlists');
         const nextAvailableDay = availableDays.find(d => d.dateStr > selectedDateStr && !d.isFull) || availableDays[0];
 
         const waitlistEntry: Omit<WaitlistEntry, 'id'> = {
@@ -294,7 +292,27 @@ export default function PatientBookingView({
           createdAt: new Date().toISOString()
         };
 
-        await addDoc(waitlistRef, waitlistEntry);
+        // The standby request is written by the server, which applies the same per-IP
+        // and per-phone limits as booking plus a per-day cap on the clinic's list, so
+        // the browser can no longer create unlimited entries.
+        const waitlistResponse = await fetch('/api/public-waitlist', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(waitlistEntry)
+        });
+        const waitlistResult = await waitlistResponse.json().catch(() => ({}) as any);
+        if (!waitlistResponse.ok) {
+          const code = String(waitlistResult?.error || '');
+          setBookingError(
+            code === 'waitlist_full'
+              ? 'قائمة الانتظار مكتملة لهذا اليوم. اختر يوماً آخر أو تواصل مع العيادة.'
+              : code === 'too_many_attempts'
+                ? 'تمت محاولات كثيرة من هذا الجهاز. حاول بعد قليل.'
+                : 'تعذر إضافة الطلب إلى قائمة الانتظار، يرجى إعادة المحاولة.'
+          );
+          setSubmitting(false);
+          return;
+        }
         setWaitlistAddedSuccess(true);
         setSubmitting(false);
         return;
