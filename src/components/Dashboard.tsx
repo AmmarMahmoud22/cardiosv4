@@ -40,6 +40,8 @@ import CalendarView from './Calendar';
 import PatientMobileDashboard from './PatientMobileDashboard';
 import AlertPanel from './AlertPanel';
 import PushNotificationsCard from './PushNotificationsCard';
+import ShortcutsHint from './ShortcutsHint';
+import {isNoteShortcut, isShortcutKey, isTypingTarget, SHORTCUT_EVENTS} from '../lib/shortcuts';
 import NewPatientModal from './NewPatientIntakeModal';
 import PrescriptionModal from './PrescriptionModal';
 import ReportsModal from './ReportsModal';
@@ -373,6 +375,30 @@ export default function Dashboard({
     });
     return () => unsub();
   }, [currentDoctorId, isReceptionist, authUid]);
+
+  // Ctrl+K jumps to patient search, Ctrl+N starts a clinical note. Both stay out of
+  // the way while the doctor is typing.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (isTypingTarget(event.target)) return;
+      if (isShortcutKey(event, 'k')) {
+        event.preventDefault();
+        setSelectedPatientId(null);
+        setActiveTab('patients');
+        window.setTimeout(() => window.dispatchEvent(new Event(SHORTCUT_EVENTS.focusPatientSearch)), 220);
+      } else if (isNoteShortcut(event)) {
+        // A patient file handles Ctrl+N itself; here there is no patient to write
+        // a note on, so send the doctor to the patient list instead of hijacking it.
+        if (selectedPatientId) return;
+        event.preventDefault();
+        setActiveTab('patients');
+        setDashboardToast('اختر المريض أولاً، ثم Ctrl+N يفتح ملاحظة سريرية جديدة داخل ملفه.');
+        window.setTimeout(() => window.dispatchEvent(new Event(SHORTCUT_EVENTS.focusPatientSearch)), 220);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedPatientId]);
 
   const handleSendMessage = (e: React.FormEvent) => {
     e.preventDefault();
@@ -761,6 +787,7 @@ export default function Dashboard({
 
           <div className="flex flex-wrap items-center gap-2">
             <PWAInstallButton />
+            <ShortcutsHint />
             <LanguageSwitcher />
 
             {!isReceptionist && (

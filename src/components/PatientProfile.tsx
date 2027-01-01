@@ -2,6 +2,7 @@ import React, {useState, useEffect, useRef} from 'react';
 import {addDoc, collection, query, orderBy, onSnapshot, doc, getDoc, updateDoc} from 'firebase/firestore';
 import {db} from '../lib/firebase';
 import {isAbnormalBp} from '../lib/vitalsAlerts';
+import {isNoteShortcut, isTypingTarget, SHORTCUT_EVENTS} from '../lib/shortcuts';
 import {describeWriteError} from '../lib/writeDiagnostics';
 import {LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer} from 'recharts';
 import {
@@ -175,6 +176,19 @@ export default function PatientProfile({
     observer.observe(el);
     return () => observer.disconnect();
   }, [vitals, dashboardAlert, ackedReadingAt]);
+
+  // Ctrl+N writes a new clinical note for the patient whose file is open.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (isTypingTarget(event.target)) return;
+      if (isNoteShortcut(event)) {
+        event.preventDefault();
+        window.dispatchEvent(new Event(SHORTCUT_EVENTS.newClinicalNote));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const saveVital = async () => {
     if (systolic && diastolic) {

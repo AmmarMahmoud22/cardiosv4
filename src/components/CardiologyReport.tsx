@@ -4,6 +4,8 @@ import {addDoc, collection} from 'firebase/firestore';
 import {db} from '../lib/firebase';
 import PrintableMedicalDocument, {CardiologyReportData} from './PrintableMedicalDocument';
 import ClinicalCalculatorsModal from './ClinicalCalculatorsModal';
+import DictationTextarea from './DictationTextarea';
+import {SHORTCUT_EVENTS} from '../lib/shortcuts';
 import {describeWriteError} from '../lib/writeDiagnostics';
 
 interface Props {
@@ -96,6 +98,21 @@ export default function CardiologyReport({
     setData(buildDefaultEchoData(initialEf));
     setSaveFeedback(null);
   }, [patientId, initialEf]);
+
+  // Ctrl+N from the patient file lands here: the impression tab is where clinical
+  // notes are written, so open it and put the caret in the field.
+  useEffect(() => {
+    const openNote = () => {
+      setActiveTab('conclusion');
+      window.setTimeout(() => {
+        const host = document.getElementById('cardios-clinical-note');
+        host?.scrollIntoView({behavior: 'smooth', block: 'center'});
+        (host?.querySelector('textarea') as HTMLTextAreaElement | null)?.focus();
+      }, 90);
+    };
+    window.addEventListener(SHORTCUT_EVENTS.newClinicalNote, openNote);
+    return () => window.removeEventListener(SHORTCUT_EVENTS.newClinicalNote, openNote);
+  }, []);
 
   // Quick preset templates
   const applyPreset = (presetName: string) => {
@@ -468,19 +485,19 @@ ${data.recommendations}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">Mitral Valve & Diastolic Flow</label>
-                <textarea
-                  value={data.mitralValve}
-                  onChange={(e) => setData({...data, mitralValve: e.target.value})}
-                  rows={2}
-                  className="w-full p-2 text-sm border border-gray-300 rounded-lg"
-                />
+              <DictationTextarea
+                value={data.mitralValve}
+                onChange={(next) => setData({...data, mitralValve: next})}
+                rows={2}
+                className="w-full p-2 text-sm border border-gray-300 rounded-lg"
+              />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">Aortic Valve & Aortic Root</label>
-                <textarea
+                <DictationTextarea
                   value={data.aorticValve}
-                  onChange={(e) => setData({...data, aorticValve: e.target.value})}
+                  onChange={(next) => setData({...data, aorticValve: next})}
                   rows={2}
                   className="w-full p-2 text-sm border border-gray-300 rounded-lg"
                 />
@@ -488,9 +505,9 @@ ${data.recommendations}
 
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">Tricuspid & Pulmonary Valves</label>
-                <textarea
+                <DictationTextarea
                   value={data.tricuspidValve}
-                  onChange={(e) => setData({...data, tricuspidValve: e.target.value})}
+                  onChange={(next) => setData({...data, tricuspidValve: next})}
                   rows={2}
                   className="w-full p-2 text-sm border border-gray-300 rounded-lg"
                 />
@@ -498,9 +515,9 @@ ${data.recommendations}
 
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">Pericardium & Effusion</label>
-                <textarea
+                <DictationTextarea
                   value={data.pericardium}
-                  onChange={(e) => setData({...data, pericardium: e.target.value})}
+                  onChange={(next) => setData({...data, pericardium: next})}
                   rows={2}
                   className="w-full p-2 text-sm border border-gray-300 rounded-lg"
                 />
@@ -549,20 +566,22 @@ ${data.recommendations}
               <label className="block text-xs font-semibold text-gray-700 mb-1">
                 Echocardiogram Impression & Conclusion
               </label>
-              <textarea
-                value={data.conclusion}
-                onChange={(e) => setData({...data, conclusion: e.target.value})}
-                rows={3}
-                className="w-full p-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-              />
+              <div id="cardios-clinical-note">
+                <DictationTextarea
+                  value={data.conclusion}
+                  onChange={(next) => setData({...data, conclusion: next})}
+                  rows={3}
+                  className="w-full p-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
             </div>
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">
                 Clinical Recommendations & Follow-up Plan
               </label>
-              <textarea
+              <DictationTextarea
                 value={data.recommendations}
-                onChange={(e) => setData({...data, recommendations: e.target.value})}
+                onChange={(next) => setData({...data, recommendations: next})}
                 rows={2}
                 className="w-full p-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
               />

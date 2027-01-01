@@ -1,4 +1,4 @@
-import React, {useEffect, useState, useMemo} from 'react';
+import React, {useEffect, useRef, useState, useMemo} from 'react';
 import {collection, getDocs, deleteDoc, doc, query, where, limit, startAfter, QueryDocumentSnapshot, DocumentData} from 'firebase/firestore';
 import {onAuthStateChanged} from 'firebase/auth';
 import {db, auth} from '../lib/firebase';
@@ -7,6 +7,7 @@ import {useLanguage} from '../context/LanguageContext';
 import {useDebouncedValue} from '../hooks/useDebouncedValue';
 import {PaginationControls} from './PaginationControls';
 import {StaffRole} from '../types/clinic';
+import {SHORTCUT_EVENTS} from '../lib/shortcuts';
 
 const SERVER_BATCH_SIZE = 100;
 
@@ -58,6 +59,20 @@ export default function PatientTable({
   const isReceptionist = staffRole === 'receptionist';
   const [patients, setPatients] = useState<Patient[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Ctrl+K lands here: focus the search box wherever the doctor is.
+  useEffect(() => {
+    const focusSearch = () => {
+      const el = searchInputRef.current;
+      if (!el) return;
+      el.scrollIntoView({block: 'center'});
+      el.focus();
+      el.select();
+    };
+    window.addEventListener(SHORTCUT_EVENTS.focusPatientSearch, focusSearch);
+    return () => window.removeEventListener(SHORTCUT_EVENTS.focusPatientSearch, focusSearch);
+  }, []);
   const debouncedSearchTerm = useDebouncedValue(searchTerm, 250);
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [loading, setLoading] = useState(true);
@@ -226,12 +241,19 @@ export default function PatientTable({
         <div className="relative min-w-[260px]">
           <Search size={16} className={`absolute ${isRTL ? 'right-3.5' : 'left-3.5'} top-3 text-slate-400`} />
           <input
+            ref={searchInputRef}
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder={isRTL ? 'بحث بالاسم أو التشخيص أو الهاتف...' : 'Search by name, diagnosis or phone...'}
-            className={`w-full ${isRTL ? 'pr-10 pl-3' : 'pl-10 pr-3'} py-2 text-xs bg-white border border-slate-200 rounded-lg focus:ring-1 focus:ring-emerald-600 focus:border-emerald-600 transition-colors`}
+            className={`w-full ${isRTL ? 'pr-10 pl-14' : 'pl-10 pr-14'} py-2 text-xs bg-white border border-slate-200 rounded-lg focus:ring-1 focus:ring-emerald-600 focus:border-emerald-600 transition-colors`}
           />
+          <kbd
+            className={`absolute ${isRTL ? 'left-2' : 'right-2'} top-2 hidden sm:flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-mono text-slate-400 bg-slate-50 border border-slate-200 rounded`}
+            title={isRTL ? 'Ctrl+K لفتح البحث' : 'Ctrl+K to focus search'}
+          >
+            Ctrl K
+          </kbd>
         </div>
       </div>
 

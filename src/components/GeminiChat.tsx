@@ -276,7 +276,7 @@ export default function GeminiChat({
     <>
       {/* Floating Chat Drawer Window */}
       {isOpen && (
-        <div className="fixed bottom-24 right-4 sm:right-6 z-50 w-[94vw] sm:w-[480px] h-[620px] max-h-[85vh] bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200 font-sans">
+        <div data-cardios-chat="1" className="fixed bottom-24 right-4 sm:right-6 z-50 w-[94vw] sm:w-[480px] h-[620px] max-h-[85vh] bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200 font-sans">
           {/* Header */}
           <div className="bg-gradient-to-r from-blue-700 via-indigo-700 to-slate-900 text-white p-4 flex items-center justify-between select-none shadow-sm">
             <div className="flex items-center gap-3">
@@ -556,7 +556,7 @@ export default function GeminiChat({
       )}
 
       {/* Floating Action Button (FAB) */}
-      <div className={`fixed bottom-6 right-6 z-50 ${hideLauncher ? 'hidden' : ''}`}>
+      <div data-cardios-chat="1" className={`fixed bottom-6 right-6 z-50 ${hideLauncher ? 'hidden' : ''}`}>
         <button
           onClick={() => setIsOpen(!isOpen)}
           className={`flex items-center gap-2.5 px-4.5 py-3.5 rounded-full shadow-2xl transition-all duration-300 hover:scale-105 active:scale-95 text-white ${
