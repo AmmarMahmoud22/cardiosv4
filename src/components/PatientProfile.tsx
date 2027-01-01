@@ -1035,7 +1035,7 @@ export default function PatientProfile({
           externalAutoSend={aiAutoSend}
           isAiBlocked={isAiBlocked}
           aiBlockedReason={aiBlockedReason}
-          hideLauncher={alertBannerOnScreen}
+          hideLauncher={alertBannerOnScreen || Boolean(activeAlert)}
         />
       )}
 
