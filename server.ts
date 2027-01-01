@@ -8,6 +8,7 @@ import crypto from 'crypto';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
+import { getMessaging } from 'firebase-admin/messaging';
 
 dotenv.config();
 
@@ -949,6 +950,305 @@ ${sourcesContextBlock}
       refused: true,
       unavailable: true,
     });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Web push notifications (FCM HTTP v1)
+// ---------------------------------------------------------------------------
+// Cloud Functions are not used. The request that saves an out-of-range reading or
+// a lab result asks this server to notify, and the server sends the push itself
+// through the FCM HTTP v1 API with the service account it already has.
+//
+// Device tokens live in the server-only `pushDevices` collection. The server writes
+// them with admin credentials, so storing a token needs no change to the published
+// Firestore rules, and the browser never reads another account's tokens.
+
+const PUSH_APP_URL = (process.env.APP_URL || 'https://cardiosv4.vercel.app').replace(/\/+$/, '');
+
+type Session = { uid: string; role: string; patientId?: string };
+
+async function readSession(req: express.Request): Promise<Session | null> {
+  const header = String(req.headers.authorization || '');
+  const match = header.match(/^Bearer (.+)$/);
+  if (!match) return null;
+  try {
+    const decoded = (await getAdminAuth(getAdminApp()).verifyIdToken(match[1])) as any;
+    return {
+      uid: String(decoded.uid || ''),
+      role: typeof decoded.role === 'string' ? decoded.role : '',
+      patientId: typeof decoded.patientId === 'string' ? decoded.patientId : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Auth for the notification routes: any signed-in session, patient card included. */
+async function requireSession(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const session = await readSession(req);
+  if (!session) return res.status(401).json({ error: 'تسجيل الدخول مطلوب.' });
+  (req as any).session = session;
+  return next();
+}
+
+const pushDeviceId = (token: string) =>
+  crypto.createHash('sha256').update(token).digest('hex').slice(0, 40);
+
+// Same thresholds as src/lib/vitalsAlerts.ts, which the dashboard and the patient
+// file use. Keep the two in step when the alert rule changes.
+const isAbnormalReading = (reading: any): boolean =>
+  Number(reading?.systolic) > 140 || Number(reading?.systolic) < 90 || Number(reading?.diastolic) < 60;
+
+async function loadPatientRecord(patientId: string): Promise<any | null> {
+  if (!patientId) return null;
+  const snap = await getAdminDb().collection('patients').doc(patientId).get();
+  if (!snap.exists) return null;
+  return { id: snap.id, ...(snap.data() as any) };
+}
+
+/**
+ * Who may ask the server to notify the doctor about this patient: the doctor
+ * themselves, the clinic's staff, the patient whose record it is, or a lab
+ * linked to the patient's clinic.
+ */
+async function callerMayNotify(session: Session, patientId: string, patient: any): Promise<boolean> {
+  if (session.role === 'patient') {
+    return session.patientId === patientId || (Boolean(patient?.patientUid) && patient.patientUid === session.uid);
+  }
+  if (patient?.doctorId && patient.doctorId === session.uid) return true;
+  if (Array.isArray(patient?.staffUids) && patient.staffUids.includes(session.uid)) return true;
+  if (patient?.clinicCode) {
+    const labSnap = await getAdminDb().collection('labs').doc(session.uid).get();
+    if (labSnap.exists) {
+      const lab: any = labSnap.data() || {};
+      const linked: any[] = Array.isArray(lab.linkedClinics) ? lab.linkedClinics : [];
+      const code = String(patient.clinicCode).toLowerCase();
+      if (linked.some((c) => String(c).toLowerCase() === code)) return true;
+    }
+  }
+  return false;
+}
+
+async function sendPushToDoctor(
+  doctorId: string,
+  payload: { title: string; body: string; kind: string; patientId?: string; url?: string }
+): Promise<{ sent: number; failed: number; skipped?: string; errors?: any[] }> {
+  if (!doctorId) return { sent: 0, failed: 0, skipped: 'no-doctor' };
+  if (!canUseAdminData()) return { sent: 0, failed: 0, skipped: 'no-server-credentials' };
+
+  const firestore = getAdminDb();
+  // Filter on uid only: a second equality filter would need a composite index.
+  const snap = await firestore.collection('pushDevices').where('uid', '==', doctorId).get();
+  const devices = snap.docs
+    .map((d) => ({ id: d.id, ...(d.data() as any) }))
+    .filter((d: any) => d.token && d.enabled !== false);
+
+  if (!devices.length) return { sent: 0, failed: 0, skipped: 'no-devices' };
+
+  const link = `${PUSH_APP_URL}${payload.url || ''}`;
+  const messaging = getMessaging(getAdminApp());
+  let sent = 0;
+  let failed = 0;
+  const errors: any[] = [];
+
+  for (const device of devices) {
+    try {
+      await messaging.send({
+        token: String(device.token),
+        // Data-only message: the service worker (public/firebase-messaging-sw.js)
+        // draws the notification itself, so the title, the body and the click target
+        // are ours and a reading never shows twice.
+        data: {
+          title: payload.title,
+          body: payload.body,
+          kind: payload.kind,
+          patientId: String(payload.patientId || ''),
+          url: payload.url || '/',
+        },
+        webpush: {
+          headers: { Urgency: 'high' },
+          fcmOptions: { link: link },
+        },
+      });
+      sent += 1;
+      firestore.collection('pushDevices').doc(device.id)
+        .update({ lastSentAt: new Date().toISOString() })
+        .catch(() => {});
+    } catch (err: any) {
+      failed += 1;
+      const code = String(err?.code || err?.errorInfo?.code || err?.message || 'error');
+      errors.push({ device: device.id.slice(0, 8), code });
+      // A token the browser no longer owns will never work again: drop it.
+      if (
+        code === 'messaging/registration-token-not-registered' ||
+        code === 'messaging/invalid-argument' ||
+        code === 'messaging/invalid-registration-token'
+      ) {
+        firestore.collection('pushDevices').doc(device.id).delete().catch(() => {});
+      }
+    }
+  }
+
+  return { sent, failed, errors: errors.slice(0, 5) };
+}
+
+/** Save this browser's FCM token against the signed-in clinician. */
+app.post('/api/push/register', requireSession, async (req, res) => {
+  const session: Session = (req as any).session;
+  const token = String(req.body?.token || '').trim();
+  if (token.length < 20 || token.length > 4096) {
+    return res.status(400).json({ error: 'invalid device token' });
+  }
+  if (!canUseAdminData()) {
+    return res.status(503).json({ error: 'push storage unavailable' });
+  }
+
+  const firestore = getAdminDb();
+  const ref = firestore.collection('pushDevices').doc(pushDeviceId(token));
+  const existing = await ref.get();
+  const now = new Date().toISOString();
+
+  await ref.set(
+    {
+      token,
+      uid: session.uid,
+      role: session.role || 'doctor',
+      platform: String(req.body?.platform || '').slice(0, 40),
+      userAgent: String(req.headers['user-agent'] || '').slice(0, 300),
+      enabled: true,
+      createdAt: existing.exists ? (existing.data() as any)?.createdAt || now : now,
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  return res.json({ ok: true, devices: (await firestore.collection('pushDevices').where('uid', '==', session.uid).get()).size });
+});
+
+/** Forget this browser's token (turning notifications off). */
+app.post('/api/push/unregister', requireSession, async (req, res) => {
+  const session: Session = (req as any).session;
+  const token = String(req.body?.token || '').trim();
+  if (!token) return res.status(400).json({ error: 'missing token' });
+  if (!canUseAdminData()) return res.json({ ok: true });
+
+  const firestore = getAdminDb();
+  const ref = firestore.collection('pushDevices').doc(pushDeviceId(token));
+  const snap = await ref.get();
+  if (snap.exists && (snap.data() as any)?.uid === session.uid) {
+    await ref.delete().catch(() => {});
+  }
+  return res.json({ ok: true });
+});
+
+/**
+ * Called right after a patient saves an out-of-range reading or a lab saves results.
+ * The record is re-read here, so the browser cannot invent a reading or a patient.
+ */
+app.post('/api/push/notify', requireSession, async (req, res) => {
+  const session: Session = (req as any).session;
+  if (rateLimited(`push:${session.uid}`, 20, 60_000)) {
+    return res.status(429).json({ error: 'too many notification requests' });
+  }
+  if (!canUseAdminData()) {
+    return res.status(503).json({ error: 'push unavailable' });
+  }
+
+  const kind = req.body?.kind === 'lab' ? 'lab' : 'vitals';
+  const patientId = String(req.body?.patientId || '').trim();
+  const readingId = String(req.body?.readingId || '').trim();
+  if (!patientId) return res.status(400).json({ error: 'missing patientId' });
+
+  try {
+    const patient = await loadPatientRecord(patientId);
+    if (!patient) return res.status(404).json({ error: 'patient not found' });
+    if (!(await callerMayNotify(session, patientId, patient))) {
+      return res.status(403).json({ error: 'not allowed for this patient' });
+    }
+
+    const doctorId = String(patient.doctorId || '');
+    if (!doctorId) return res.json({ sent: 0, skipped: 'no-doctor' });
+
+    const patientName = String(patient.name || 'مريض');
+    const link = `/?patient=${encodeURIComponent(patientId)}`;
+
+    if (kind === 'vitals') {
+      let reading: any = null;
+      const firestore = getAdminDb();
+      if (readingId) {
+        const top = await firestore.collection('vitals').doc(readingId).get().catch(() => null);
+        if (top && top.exists) reading = { id: top.id, ...(top.data() as any) };
+        if (!reading) {
+          const sub = await firestore.collection('patients').doc(patientId).collection('vitals').doc(readingId).get().catch(() => null);
+          if (sub && sub.exists) reading = { id: sub.id, ...(sub.data() as any) };
+        }
+      }
+      if (!reading) return res.json({ sent: 0, skipped: 'reading-not-found' });
+      if (String(reading.patientId || patientId) !== patientId) {
+        return res.status(400).json({ error: 'reading belongs to another patient' });
+      }
+      if (!isAbnormalReading(reading)) return res.json({ sent: 0, skipped: 'in-range' });
+
+      const systolic = Number(reading.systolic);
+      const diastolic = Number(reading.diastolic);
+      const low = systolic < 90 || diastolic < 60;
+      const heartRate = reading.heartRate ? ` • النبض ${reading.heartRate}` : '';
+
+      const result = await sendPushToDoctor(doctorId, {
+        kind: 'vitals',
+        patientId,
+        url: link,
+        title: low ? 'قراءة ضغط منخفضة' : 'قراءة ضغط مرتفعة',
+        body: `${patientName}: ${systolic}/${diastolic} mmHg${heartRate}`,
+      });
+      return res.json(result);
+    }
+
+    // Lab results: the lab writes the values onto the patient record before calling us.
+    const labs: any = patient.labs || {};
+    const summary = [
+      labs.ldl ? `LDL ${labs.ldl}` : '',
+      labs.creatinine ? `Creatinine ${labs.creatinine}` : '',
+      labs.egfr ? `eGFR ${labs.egfr}` : '',
+      labs.potassium ? `K ${labs.potassium}` : '',
+      labs.hba1c ? `HbA1c ${labs.hba1c}` : '',
+      labs.troponin ? `Troponin ${labs.troponin}` : '',
+    ].filter(Boolean).slice(0, 4);
+
+    const status = String(patient.status || '');
+    const urgent = status.includes('مراجعة') || /review/i.test(status);
+
+    const result = await sendPushToDoctor(doctorId, {
+      kind: 'lab',
+      patientId,
+      url: link,
+      title: urgent ? 'نتائج تحاليل تحتاج مراجعة' : 'نتائج تحاليل جديدة من المعمل',
+      body: `${patientName}: ${summary.length ? summary.join(' • ') : 'تم اعتماد النتائج'}`,
+    });
+    return res.json(result);
+  } catch (err: any) {
+    console.warn('Push notify failed:', err?.message || err);
+    return res.status(500).json({ error: 'push failed' });
+  }
+});
+
+/** Send a test notification to this account's own registered devices. */
+app.post('/api/push/test', requireSession, async (req, res) => {
+  const session: Session = (req as any).session;
+  if (rateLimited(`pushtest:${session.uid}`, 5, 60_000)) {
+    return res.status(429).json({ error: 'too many test notifications' });
+  }
+  try {
+    const result = await sendPushToDoctor(session.uid, {
+      kind: 'test',
+      title: 'Cardios: إشعارات المتصفح تعمل',
+      body: 'هذا إشعار تجريبي من عيادتك. ستصل تنبيهات المرضى بنفس الطريقة.',
+    });
+    return res.json(result);
+  } catch (err: any) {
+    console.warn('Push test failed:', err?.message || err);
+    return res.status(500).json({ error: 'push failed' });
   }
 });
 

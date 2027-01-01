@@ -39,6 +39,7 @@ import PatientProfile from './PatientProfile';
 import CalendarView from './Calendar';
 import PatientMobileDashboard from './PatientMobileDashboard';
 import AlertPanel from './AlertPanel';
+import PushNotificationsCard from './PushNotificationsCard';
 import NewPatientModal from './NewPatientIntakeModal';
 import PrescriptionModal from './PrescriptionModal';
 import ReportsModal from './ReportsModal';
@@ -151,6 +152,9 @@ export default function Dashboard({
   // AlertPanel below uses, so the KPI tile, patient filter, and alert list always agree.
   const [liveRpmAlerts, setLiveRpmAlerts] = useState<number>(0);
   const [activeAlertPatientIds, setActiveAlertPatientIds] = useState<string[]>([]);
+  // Newest active alert per patient, handed to the patient file so the banner there
+  // shows the same reading the dashboard counts instead of computing its own.
+  const [alertByPatient, setAlertByPatient] = useState<Record<string, any>>({});
 
   const [doctorEmail, setDoctorEmail] = useState<string>('');
   const [doctorPhone, setDoctorPhone] = useState<string>('');
@@ -343,6 +347,7 @@ export default function Dashboard({
     if (!currentDoctorId || !authUid) {
       setLiveRpmAlerts(0);
       setActiveAlertPatientIds([]);
+      setAlertByPatient({});
       return;
     }
     const vitalsQuery = isReceptionist
@@ -355,6 +360,14 @@ export default function Dashboard({
       setLiveRpmAlerts(active.length);
       const uniqueIds = Array.from(new Set(active.map((v: any) => String(v.patientId || '')).filter(Boolean)));
       setActiveAlertPatientIds(uniqueIds);
+      const byPatient: Record<string, any> = {};
+      active.forEach((v: any) => {
+        const pid = String(v.patientId || '');
+        if (!pid) return;
+        const current = byPatient[pid];
+        if (!current || String(v.timestamp || '') > String(current.timestamp || '')) byPatient[pid] = v;
+      });
+      setAlertByPatient(byPatient);
     }, (err) => {
       console.warn('RPM alerts listener notice:', err);
     });
@@ -509,6 +522,7 @@ export default function Dashboard({
         staffRole={staffRole}
         staffName={staffName}
         staffUids={staffUids}
+        dashboardAlert={alertByPatient[selectedPatientId] || null}
       />
     );
   }
@@ -832,6 +846,9 @@ export default function Dashboard({
             </button>
           </div>
         </div>
+
+        {/* Browser push: the doctor turns it on deliberately, never on first load */}
+        <PushNotificationsCard />
 
         {/* KPI Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">

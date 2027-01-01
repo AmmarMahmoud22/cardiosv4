@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { collection, getDocs, doc, getDoc, updateDoc, setDoc, addDoc, serverTimestamp, query, orderBy, onSnapshot, where, limit } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { notifyClinician } from '../lib/push';
 import { PWAInstallButton } from './PWAInstallButton';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { PaginationControls } from './PaginationControls';
@@ -572,7 +573,12 @@ export default function LaboratoryPortal({
         console.warn('Notification save warning:', notifErr);
       }
 
-      // 4. Mark matching pending orders for this patient as completed locally and in Firestore
+      // 4. Push the result to the doctor's registered devices. The server re-reads
+      // the patient record and sends through the FCM HTTP v1 API; a failed push
+      // never undoes the saved result.
+      notifyClinician({ kind: 'lab', patientId: selectedPatientId }).catch(() => {});
+
+      // 5. Mark matching pending orders for this patient as completed locally and in Firestore
       const matchingOrders = orders.filter(
         (ord) => ord.patientId === selectedPatientId && ord.status !== 'completed'
       );

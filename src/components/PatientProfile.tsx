@@ -1,6 +1,7 @@
 import React, {useState, useEffect} from 'react';
-import {addDoc, collection, query, orderBy, onSnapshot, doc, getDoc} from 'firebase/firestore';
+import {addDoc, collection, query, orderBy, onSnapshot, doc, getDoc, updateDoc} from 'firebase/firestore';
 import {db} from '../lib/firebase';
+import {isAbnormalBp} from '../lib/vitalsAlerts';
 import {describeWriteError} from '../lib/writeDiagnostics';
 import {LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer} from 'recharts';
 import {
@@ -65,7 +66,8 @@ export default function PatientProfile({
   specialty = '',
   staffRole = 'doctor',
   staffName = '',
-  staffUids = []
+  staffUids = [],
+  dashboardAlert = null
 }: {
   patientId: string;
   onBack: () => void;
@@ -79,6 +81,8 @@ export default function PatientProfile({
   staffRole?: StaffRole;
   staffName?: string;
   staffUids?: string[];
+  /** The dashboard's newest unacknowledged alert for this patient, if it has one. */
+  dashboardAlert?: any;
 }) {
   const { language, direction, isRTL, t } = useLanguage();
   const isReceptionist = staffRole === 'receptionist';
@@ -110,6 +114,10 @@ export default function PatientProfile({
   const [aiTrigger, setAiTrigger] = useState(0);
   const [aiAutoSend, setAiAutoSend] = useState<{ id: number; text: string } | null>(null);
   const [quickMedFeedback, setQuickMedFeedback] = useState('');
+  // A reading the doctor typed in this file has no dashboard alert behind it, so the
+  // acknowledge button hides the banner for that reading instead of writing to a doc
+  // that does not exist.
+  const [ackedReadingAt, setAckedReadingAt] = useState('');
 
   // Load Patient Document
   useEffect(() => {
@@ -235,6 +243,49 @@ export default function PatientProfile({
   const latestVital = vitals.length > 0 ? vitals[vitals.length - 1] : null;
   const isHighBP = latestVital && (latestVital.systolic >= 140 || latestVital.diastolic >= 90);
 
+  // Red alert inside the patient file. The dashboard's live alert (same rule, same
+  // records) wins; the file's own latest reading is the fallback so a reading logged
+  // here is never silently in range.
+  const localAlertActive =
+    Boolean(latestVital) &&
+    isAbnormalBp(latestVital) &&
+    String((latestVital as any).timestamp || '') !== ackedReadingAt;
+  const activeAlert = dashboardAlert || (localAlertActive ? latestVital : null);
+  const alertSystolic = activeAlert ? Number(activeAlert.systolic) : 0;
+  const alertDiastolic = activeAlert ? Number(activeAlert.diastolic) : 0;
+  const alertIsLow = activeAlert ? alertSystolic < 90 || alertDiastolic < 60 : false;
+
+  const displaySystolic = activeAlert ? alertSystolic : latestVital ? Number(latestVital.systolic) : 0;
+  const displayDiastolic = activeAlert ? alertDiastolic : latestVital ? Number(latestVital.diastolic) : 0;
+  const displayHeartRate = latestVital?.heartRate ? Number(latestVital.heartRate) : null;
+  const displayReadingAt = activeAlert?.timestamp || (latestVital as any)?.timestamp || '';
+
+  const acknowledgeInFile = async () => {
+    if (dashboardAlert?.id) {
+      try {
+        await updateDoc(doc(db, 'vitals', String(dashboardAlert.id)), {status: 'acknowledged'});
+      } catch {
+        /* the dashboard listener will drop it once the write lands */
+      }
+      return;
+    }
+    setAckedReadingAt(String((latestVital as any)?.timestamp || ''));
+  };
+
+  const readingAgeText = (() => {
+    if (!displayReadingAt) return '';
+    const when = new Date(String(displayReadingAt));
+    if (isNaN(when.getTime())) return '';
+    const minutes = Math.max(0, Math.round((Date.now() - when.getTime()) / 60000));
+    if (minutes < 60) return isRTL ? `منذ ${minutes} دقيقة` : `${minutes} min ago`;
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return isRTL ? `منذ ${hours} ساعة` : `${hours} h ago`;
+    const days = Math.round(hours / 24);
+    return isRTL ? `منذ ${days} يوم` : `${days} d ago`;
+  })();
+
+  const patientDisplayName = (language === 'en' && patient.nameEn) ? patient.nameEn : patient.name;
+
   return (
     <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto font-sans" dir={direction}>
       {/* Top Clinical Header & Actions */}
@@ -352,6 +403,82 @@ export default function PatientProfile({
           </div>
         </div>
       </div>
+
+      {/* Sticky identity bar: the patient's name and latest blood pressure stay on
+          screen while the doctor scrolls the file. */}
+      <div className="sticky top-0 z-30 bg-white/95 backdrop-blur border border-slate-200 rounded-2xl shadow-sm px-3 sm:px-4 py-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] sm:text-xs">
+          <button
+            onClick={onBack}
+            className="p-1.5 bg-slate-100 hover:bg-slate-200 rounded-xl text-slate-700 transition-colors shrink-0 cursor-pointer"
+            title={t('backToDashboard')}
+          >
+            <ArrowLeft size={14} className={isRTL ? 'transform -scale-x-100' : ''} />
+          </button>
+          <span className="font-black text-slate-900 truncate max-w-[45vw]">{patientDisplayName}</span>
+          {patient.age ? (
+            <span className="text-slate-500">{`${patient.age} ${isRTL ? 'سنة' : 'yo'}`}</span>
+          ) : null}
+          <span
+            className={`inline-flex items-center gap-1.5 font-bold px-2 py-0.5 rounded-full border ${
+              activeAlert
+                ? 'bg-red-50 text-red-700 border-red-200'
+                : latestVital
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-slate-50 text-slate-600 border-slate-200'
+            }`}
+          >
+            <HeartPulse size={12} />
+            {latestVital || activeAlert ? (
+              <span className="font-mono">{displaySystolic}/{displayDiastolic}</span>
+            ) : (
+              <span>{isRTL ? 'لا قراءات' : 'No readings'}</span>
+            )}
+            <span className="font-normal">mmHg</span>
+          </span>
+          {displayHeartRate ? (
+            <span className="text-slate-500">
+              {isRTL ? 'النبض' : 'HR'} <b className="font-mono text-slate-700">{displayHeartRate}</b>
+            </span>
+          ) : null}
+          {readingAgeText && <span className="text-slate-400">{readingAgeText}</span>}
+          {patient.diagnosis && (
+            <span className="ms-auto hidden sm:inline text-slate-400 truncate max-w-[32vw]">{patient.diagnosis}</span>
+          )}
+        </div>
+      </div>
+
+      {/* Last reading out of range: the same alert the dashboard counts, shown here */}
+      {activeAlert && (
+        <div
+          role="alert"
+          className="bg-red-600 text-white rounded-3xl p-4 sm:p-5 shadow-lg flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-3">
+            <span className="w-10 h-10 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+              <AlertTriangle size={20} />
+            </span>
+            <div>
+              <p className="text-sm font-black">
+                {alertIsLow ? 'آخر قراءة ضغط منخفضة' : 'آخر قراءة ضغط مرتفعة'}:{' '}
+                <span className="font-mono">{alertSystolic}/{alertDiastolic}</span> mmHg
+              </p>
+              <p className="text-[11px] text-red-100 mt-0.5 leading-relaxed">
+                {readingAgeText ? `${readingAgeText} • ` : ''}
+                {isRTL ? 'القراءة خارج النطاق المستهدف' : 'Outside the target range'}
+                {patient.targetBP ? ` (${patient.targetBP})` : ''}
+                {isRTL ? ' — تحتاج مراجعة' : ' — needs review'}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={acknowledgeInFile}
+            className="px-3.5 py-2 bg-white text-red-700 rounded-xl text-xs font-black hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
+          >
+            {isRTL ? 'تأكيد المراجعة' : 'Acknowledge'}
+          </button>
+        </div>
+      )}
 
       {/* AI Blocked Governance Warning Banner in Patient File */}
       {isAiBlocked && (

@@ -24,8 +24,9 @@ import {
   HeartPulse
 } from 'lucide-react';
 import {collection, addDoc, query, orderBy, onSnapshot, getDocs, doc, getDoc, where} from 'firebase/firestore';
-import {db, patientDb} from '../lib/firebase';
+import {db, patientDb, patientAuth} from '../lib/firebase';
 import {verifyPatientAccess} from '../lib/patientAuth';
+import {notifyClinician} from '../lib/push';
 import PatientQRCardModal from './PatientQRCardModal';
 import {isDoseOverdue, doseSlotText} from '../lib/medicationSchedule';
 import PatientAttachmentsPanel from './PatientAttachmentsPanel';
@@ -370,7 +371,7 @@ export default function PatientMobileDashboard({
 
       // Top-level alert doc if systolic > 140
       if (sys > 140 || sys < 90 || dia < 60) {
-        await addDoc(collection(fdb, 'vitals'), {
+        const alertRef = await addDoc(collection(fdb, 'vitals'), {
           patientId: selectedPatientId,
           doctorId: patientData?.doctorId || '',
           staffUids: Array.isArray(patientData?.staffUids) ? patientData.staffUids : [],
@@ -380,6 +381,13 @@ export default function PatientMobileDashboard({
           heartRate: hr,
           timestamp: now.toISOString()
         });
+
+        // The server re-reads this reading and pushes it to the doctor's devices
+        // (FCM HTTP v1). A failed push never undoes the saved measurement.
+        notifyClinician(
+          {kind: 'vitals', patientId: selectedPatientId, readingId: alertRef.id},
+          isQRDirectAccess ? patientAuth.currentUser : undefined
+        ).catch(() => {});
       }
 
       if (sys < 90 || dia < 60) {
