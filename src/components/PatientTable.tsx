@@ -223,10 +223,14 @@ export default function PatientTable({
     return filteredPatients.slice(start, start + pageSize);
   }, [filteredPatients, currentPage, pageSize]);
 
+  // A clinic that has never had a patient gets an invitation, not an empty table with a
+  // search box and filter chips that can only return nothing.
+  const showEmptyClinic = !loading && doctorIsolatedPatients.length === 0;
+
   return (
     <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 mt-6 font-sans" dir={direction}>
       {/* Table Header & Search */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+      <div className={`${showEmptyClinic ? 'hidden' : 'flex'} flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5`}>
         <div>
           <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
             <Stethoscope size={18} className="text-slate-400" />
@@ -258,7 +262,7 @@ export default function PatientTable({
       </div>
 
       {/* Filter Chips */}
-      <div className="flex flex-wrap items-center gap-1.5 mb-4">
+      <div className={`${showEmptyClinic ? 'hidden' : 'flex'} flex-wrap items-center gap-1.5 mb-4`}>
         {[
           {key: 'all', label: isRTL ? 'كل المرضى' : 'All Patients', count: doctorIsolatedPatients.length},
           {key: 'alerts', label: isRTL ? 'تنبيهات الضغط' : 'BP Alerts', count: doctorIsolatedPatients.filter(p => alertPatientSet.has(p.id) || p.status?.includes('تنبيه') || p.status?.includes('Alert')).length},
@@ -279,8 +283,43 @@ export default function PatientTable({
         ))}
       </div>
 
+      {/* First-patient invitation: the only thing a brand-new clinic needs to see */}
+      {showEmptyClinic && (
+        <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 px-6 py-12 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-white border border-slate-200 text-teal-600 flex items-center justify-center mx-auto mb-4">
+            <Stethoscope size={26} />
+          </div>
+          <h3 className="text-lg font-black text-slate-900">
+            {isReceptionist
+              ? `أهلاً بك يا ${staffName || 'طاقم العيادة'}`
+              : doctorName
+              ? formatDoctorGreeting(doctorName)
+              : isRTL
+              ? 'سجل عيادتك جاهز'
+              : 'Your clinic record is ready'}
+          </h3>
+          <p className="text-sm text-slate-500 leading-relaxed max-w-md mx-auto mt-2">
+            {isReceptionist
+              ? 'لا يوجد مرضى مسجلين في عيادة الطبيب بعد. أضف أول مريض من زر «مريض جديد» وكل مرضى العيادة بيظهروا هنا.'
+              : 'عيادتك لسه فاضية وكل حاجة جاهزة لأول مريض. أول ملف تفتحه هتلاقي فيه السجل القلبي وقراءات الضغط والروشتة والتحاليل.'}
+          </p>
+          {onOpenNewPatientModal && (
+            <button
+              onClick={onOpenNewPatientModal}
+              className="mt-6 px-5 py-3 bg-teal-600 hover:bg-teal-700 text-white text-sm font-bold rounded-xl inline-flex items-center gap-2 shadow-xs transition-colors cursor-pointer"
+            >
+              <Sparkles size={16} />
+              <span>أضف أول مريض</span>
+            </button>
+          )}
+          <p className="text-[11px] text-slate-400 mt-4">
+            بعد الإضافة هيظهر هنا كارت المريض ورقم ملفه ومتابعة قراءات الضغط.
+          </p>
+        </div>
+      )}
+
       {/* Desktop / Tablet Table View (hidden on mobile) */}
-      <div className="hidden md:block overflow-x-auto">
+      <div className={`${showEmptyClinic ? 'hidden' : 'hidden md:block'} overflow-x-auto`}>
         <table className={`w-full ${isRTL ? 'text-right' : 'text-left'} text-xs`}>
           <thead>
             <tr className="text-slate-500 border-b border-slate-200 text-[11px] font-medium">
@@ -433,7 +472,7 @@ export default function PatientTable({
       </div>
 
       {/* Mobile Card View (< md) */}
-      <div className="block md:hidden divide-y divide-slate-100">
+      <div className={`${showEmptyClinic ? 'hidden' : 'block'} md:hidden divide-y divide-slate-100`}>
         {paginatedPatients.map((patient) => {
           const isAlert = alertPatientSet.has(patient.id) || patient.status?.includes('تنبيه') || patient.status?.includes('Alert');
           return (
@@ -550,6 +589,7 @@ export default function PatientTable({
       </div>
 
       {/* Pagination Controls */}
+      {!showEmptyClinic && (
       <PaginationControls
         currentPage={currentPage}
         totalItems={filteredPatients.length}
@@ -562,6 +602,7 @@ export default function PatientTable({
         itemLabelAr="مريض"
         itemLabelEn="patients"
       />
+      )}
 
       {/* Delete Patient Confirmation Modal */}
       {deleteTarget && (

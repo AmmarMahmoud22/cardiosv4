@@ -149,6 +149,9 @@ export default function Dashboard({
     todayAppointments: 0,
     completedAppointments: 0
   });
+  // True once the first clinic read has come back, so the dashboard never flashes an
+  // empty state (or a row of zeros) before it knows what the clinic actually holds.
+  const [statsLoaded, setStatsLoaded] = useState(false);
 
   // Active RPM alerts, counted from the same vitals records and the same rule the
   // AlertPanel below uses, so the KPI tile, patient filter, and alert list always agree.
@@ -181,6 +184,7 @@ export default function Dashboard({
     setDoctorPhone('');
     setSelectedPatientId(null);
     setDoctorStatus('active');
+    setStatsLoaded(false);
     setActiveTab('patients');
   }, [initialDoctorId, initialDoctorName, initialClinicCode]);
 
@@ -329,6 +333,7 @@ export default function Dashboard({
           (a: any) => appointmentDateKey(a) === todayKey && a.status !== 'Cancelled'
         );
 
+        setStatsLoaded(true);
         setRealStats({
           activePatients: activeCount,
           pendingLabs: labCount,
@@ -553,11 +558,16 @@ export default function Dashboard({
     );
   }
 
-  // Stats values
-  const activePatientsVal = `${realStats.activePatients}`;
-  const pendingLabsVal = `${realStats.pendingLabs}`;
-  const rpmAlertsVal = `${liveRpmAlerts}`;
-  const appointmentsVal = `${realStats.todayAppointments}`;
+  // Stats values. A clinic with no patients yet gets a human line instead of four zeros,
+  // so a brand-new dashboard reads as "ready for the first patient", not as dead.
+  const clinicHasNoPatients = statsLoaded && realStats.activePatients === 0;
+  const activePatientsVal = clinicHasNoPatients ? (isRTL ? 'ابدأ بأول مريض' : 'Start with one') : `${realStats.activePatients}`;
+  const pendingLabsVal = clinicHasNoPatients ? (isRTL ? 'لا نتائج بعد' : 'None yet') : `${realStats.pendingLabs}`;
+  const rpmAlertsVal = clinicHasNoPatients ? (isRTL ? 'كل شيء مستقر' : 'All steady') : `${liveRpmAlerts}`;
+  const appointmentsVal = clinicHasNoPatients ? (isRTL ? 'لا مواعيد اليوم' : 'Nothing today') : `${realStats.todayAppointments}`;
+  const statValueClass = clinicHasNoPatients
+    ? 'text-sm font-bold text-slate-700 leading-snug'
+    : 'text-xl font-black text-slate-900 font-mono';
 
   return (
     <div className="min-h-screen bg-slate-50 font-sans flex flex-col lg:flex-row text-slate-800" dir={direction}>
@@ -885,7 +895,7 @@ export default function Dashboard({
             </div>
             <div>
               <p className="text-slate-400 text-xs font-medium">{t('activePatients')}</p>
-              <p className="text-xl font-black text-slate-900 font-mono">{activePatientsVal}</p>
+              <p className={statValueClass}>{activePatientsVal}</p>
             </div>
           </div>
 
@@ -895,7 +905,7 @@ export default function Dashboard({
             </div>
             <div>
               <p className="text-slate-400 text-xs font-medium">{t('pendingLabs')}</p>
-              <p className="text-xl font-black text-slate-900 font-mono">{pendingLabsVal}</p>
+              <p className={statValueClass}>{pendingLabsVal}</p>
             </div>
           </div>
 
@@ -905,7 +915,7 @@ export default function Dashboard({
             </div>
             <div>
               <p className="text-slate-400 text-xs font-medium">{t('rpmAlerts')}</p>
-              <p className="text-xl font-black text-slate-900 font-mono">{rpmAlertsVal}</p>
+              <p className={statValueClass}>{rpmAlertsVal}</p>
             </div>
           </div>
 
@@ -915,7 +925,7 @@ export default function Dashboard({
             </div>
             <div>
               <p className="text-slate-400 text-xs font-medium">{t('todayAppointments')}</p>
-              <p className="text-xl font-black text-slate-900 font-mono">{appointmentsVal}</p>
+              <p className={statValueClass}>{appointmentsVal}</p>
             </div>
           </div>
         </div>
