@@ -1,4 +1,4 @@
-import React, {useState, useEffect} from 'react';
+import React, {useState, useEffect, useRef} from 'react';
 import {addDoc, collection, query, orderBy, onSnapshot, doc, getDoc, updateDoc} from 'firebase/firestore';
 import {db} from '../lib/firebase';
 import {isAbnormalBp} from '../lib/vitalsAlerts';
@@ -118,6 +118,10 @@ export default function PatientProfile({
   // acknowledge button hides the banner for that reading instead of writing to a doc
   // that does not exist.
   const [ackedReadingAt, setAckedReadingAt] = useState('');
+  // While the red alert is on screen the floating AI button steps aside, so neither
+  // covers the other on a phone.
+  const alertBannerRef = useRef<HTMLDivElement | null>(null);
+  const [alertBannerOnScreen, setAlertBannerOnScreen] = useState(false);
 
   // Load Patient Document
   useEffect(() => {
@@ -155,6 +159,22 @@ export default function PatientProfile({
     });
     return unsub;
   }, [patientId]);
+
+  // Keep the floating AI button off the red alert while the alert is visible.
+  // Declared before the early return so the hook order never changes.
+  useEffect(() => {
+    const el = alertBannerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setAlertBannerOnScreen(false);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => setAlertBannerOnScreen(entries.some((entry) => entry.isIntersecting)),
+      {threshold: 0.15}
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [vitals, dashboardAlert, ackedReadingAt]);
 
   const saveVital = async () => {
     if (systolic && diastolic) {
@@ -287,7 +307,7 @@ export default function PatientProfile({
   const patientDisplayName = (language === 'en' && patient.nameEn) ? patient.nameEn : patient.name;
 
   return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto font-sans" dir={direction}>
+    <div className="p-4 sm:p-6 pb-24 space-y-6 max-w-7xl mx-auto font-sans" dir={direction}>
       {/* Top Clinical Header & Actions */}
       <div className="bg-white rounded-3xl p-5 shadow-sm border border-slate-200">
         <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
@@ -451,6 +471,7 @@ export default function PatientProfile({
       {/* Last reading out of range: the same alert the dashboard counts, shown here */}
       {activeAlert && (
         <div
+          ref={alertBannerRef}
           role="alert"
           className="bg-red-600 text-white rounded-3xl p-4 sm:p-5 shadow-lg flex flex-wrap items-center justify-between gap-3"
         >
@@ -1014,6 +1035,7 @@ export default function PatientProfile({
           externalAutoSend={aiAutoSend}
           isAiBlocked={isAiBlocked}
           aiBlockedReason={aiBlockedReason}
+          hideLauncher={alertBannerOnScreen}
         />
       )}
 

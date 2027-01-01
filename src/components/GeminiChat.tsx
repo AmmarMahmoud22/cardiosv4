@@ -60,6 +60,8 @@ interface Props {
   externalAutoSend?: { id: number; text: string } | null;
   isAiBlocked?: boolean;
   aiBlockedReason?: string;
+  /** Hide the floating launcher (the patient file does this while a red alert is on screen). */
+  hideLauncher?: boolean;
 }
 
 const GENERAL_PROMPTS = [
@@ -74,7 +76,8 @@ export default function GeminiChat({
   externalOpenTrigger,
   externalAutoSend,
   isAiBlocked = false,
-  aiBlockedReason
+  aiBlockedReason,
+  hideLauncher = false
 }: Props) {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -553,7 +556,7 @@ export default function GeminiChat({
       )}
 
       {/* Floating Action Button (FAB) */}
-      <div className="fixed bottom-6 right-6 z-50">
+      <div className={`fixed bottom-6 right-6 z-50 ${hideLauncher ? 'hidden' : ''}`}>
         <button
           onClick={() => setIsOpen(!isOpen)}
           className={`flex items-center gap-2.5 px-4.5 py-3.5 rounded-full shadow-2xl transition-all duration-300 hover:scale-105 active:scale-95 text-white ${
